@@ -29,5 +29,26 @@ services:
       VITE_API_TARGET: http://api:8000
     ports: ["5173:5173"]
     depends_on: [api]
+  # Optional durable orchestration. Start with:  docker compose --profile temporal up -d
+  # then set ORCHESTRATOR=temporal and TEMPORAL_ADDRESS=temporal:7233 for the api service.
+  temporal:
+    profiles: ["temporal"]
+    image: temporalio/auto-setup:1.25
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: sentinel
+      POSTGRES_PWD: sentinel
+      POSTGRES_SEEDS: db
+    depends_on:
+      db: { condition: service_healthy }
+    ports: ["7233:7233"]
+  temporal-ui:
+    profiles: ["temporal"]
+    image: temporalio/ui:2.31.2
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    depends_on: [temporal]
+    ports: ["8080:8080"]
 volumes:
   pgdata:
