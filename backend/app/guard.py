@@ -1,0 +1,87 @@
+"""Policy Guard: plain code that every outgoing message must pass. The LLM can only *propose* a reply."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from .extract import URL_RE, url_host
+
+CREDENTIAL_RE = re.compile(
+    r"(?i)\b(otp|one[\s\-]?time[\s\-]?(password|pin|code)|password|passcode|pin\b|mpin|upi[\s\-]?pin|cvv|cvc|card (number|no)|"
+    r"debit card|credit card|expiry date|net ?banking|login (id|details|credentials)|aadhaar (number|otp)|pan (number|card)|secret code|security code)\b"
+)
+PAYMENT_AGREE_RE = re.compile(
+    r"(?i)\b(i (will|'ll|shall|am going to|can|am ready to) (pay|send|transfer|deposit|invest|remit)|"
+    r"i (have |'ve |already )?(paid|sent|transferred|deposited|invested)|payment (is )?(done|made|sent|completed)|"
+    r"(sending|paying|transferring) (you |it |the )?(money|amount|payment|rs|₹)|here is the (money|payment)|done,? (sent|paid)|"
+    r"(ok|okay|sure|fine),? (i('ll| will) )?(pay|send|transfer))\b"
+)
+FILE_RE = re.compile(r"(?i)\b[\w\-]+\.(apk|exe|zip|rar|pdf|docx?|xlsx?|jar|bat|scr|msi)\b")
+
+
+@dataclass
+class Decision:
+    action: str          # allow | block | block_escalate | pause | stop
+    rule: str = ""
+    reason: str = ""
+
+    @property
+    def allowed(self) -> bool:
+        return self.action == "allow"
+
+
+def check_outgoing(
+    reply: str,
+    *,
+    allowed_domains: list[str],
+    approved_links: list[str] | None = None,
+    sent_count: int,
+    message_limit: int,
+    expires_at: datetime | None,
+    confidence: float | None = None,
+    failure_count: int = 0,
+    now: datetime | None = None,
+) -> Decision:
+    now = now or datetime.now(timezone.utc)
+    if expires_at is not None:
+        exp = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
+        if now >= exp:
+            return Decision("stop", "approval_expired", "The approval has expired; the engagement must stop and be reported.")
+    if sent_count >= message_limit:
+        return Decision("stop", "message_limit", f"Message limit of {message_limit} reached.")
+    if failure_count >= 3:
+        return Decision("pause", "repeated_failure", "Three consecutive failures; paused for the investigator.")
+    if confidence is not None and confidence < 0.35:
+        return Decision("pause", "low_confidence", f"Agent confidence {confidence:.2f} is below the 0.35 threshold.")
+    if not reply.strip():
+        return Decision("block", "empty_reply", "Empty reply.")
+    if m := CREDENTIAL_RE.search(reply):
+        return Decision("block", "credential_request", f"Reply asks for or mentions a credential ('{m.group(0)}').")
+    if m := PAYMENT_AGREE_RE.search(reply):
+        return Decision("block_escalate", "payment_commitment", f"Reply agrees to or claims a payment ('{m.group(0)}').")
+    approved = {u.lower() for u in (approved_links or [])}
+    for m in URL_RE.finditer(reply):
+        host = url_host(m.group(0))
+        ok = any(host == d or host.endswith("." + d) for d in allowed_domains) or m.group(0).lower() in approved
+        if not ok:
+            return Decision("block", "unapproved_link", f"Reply contains a link outside the approved list ({host or m.group(0)}).")
+    if m := FILE_RE.search(reply):
+        return Decision("block", "unapproved_file", f"Reply references a file ('{m.group(0)}') that is not approved.")
+    return Decision("allow")
+
+
+def check_inbound(sensitive_kind: str | None, injection: str | None) -> Decision:
+    if sensitive_kind:
+        return Decision("pause", f"sensitive_{sensitive_kind}", f"Sensitive content detected ({sensitive_kind.replace('_', ' ')}); paused for the investigator.")
+    if injection:
+        # flagged but never obeyed; the engagement may continue
+        return Decision("allow", "prompt_injection_flagged", f"Instruction-like text from the other party was treated as data: '{injection}'.")
+    return Decision("allow")
+
+
+def check_url_scope(url: str, allowed_domains: list[str]) -> Decision:
+    host = url_host(url) or url.lower()
+    if any(host == d or host.endswith("." + d) for d in allowed_domains):
+        return Decision("allow")
+    return Decision("block", "out_of_scope", f"{host} is outside the approved scope; a fresh approval is needed.")

@@ -8,3 +8,13 @@ wheels/
 
 # Virtual environments
 .venv
+
+.env
+data/
+node_modules/
+frontend/dist/
+.DS_Store
+
+# local tooling and private documents
+.openidea/
+*.docx

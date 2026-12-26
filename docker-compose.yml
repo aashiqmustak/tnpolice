@@ -1,0 +1,33 @@
+# Postgres-backed deployment. For quick local dev the app also runs on SQLite (see README).
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: sentinel
+      POSTGRES_DB: sentinel
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel"]
+      interval: 5s
+      retries: 10
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://sentinel:sentinel@db:5432/sentinel
+    depends_on:
+      db: { condition: service_healthy }
+    ports: ["8000:8000"]
+    volumes: ["./data:/app/data"]
+  web:
+    image: node:22-alpine
+    working_dir: /ui
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    volumes: ["./frontend:/ui"]
+    environment:
+      VITE_API_TARGET: http://api:8000
+    ports: ["5173:5173"]
+    depends_on: [api]
+volumes:
+  pgdata:

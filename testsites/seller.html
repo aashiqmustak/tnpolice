@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Seller screen</title>
+<style>body{font-family:Arial;margin:24px;max-width:760px}.s{border:1px solid #ccc;border-radius:6px;padding:10px;margin:10px 0}.b{color:#0d47a1}.k{color:#2e7d32}input{width:70%;padding:6px}</style></head><body>
+<h2 id="t">Seller screen</h2><p>Play the seller: reply to buyers below. (Test shop for the demo; run your own scam script here.)</p><div id="list"></div>
+<script>
+const SHOP=location.pathname.split('/')[2];document.getElementById('t').textContent='Seller screen – shop '+SHOP.toUpperCase();
+async function load(){const r=await(await fetch(`/shops/${SHOP}/api/all`)).json();const l=document.getElementById('list');if(document.activeElement&&document.activeElement.tagName==='INPUT')return;l.innerHTML='';
+for(const [sid,ms] of Object.entries(r)){const d=document.createElement('div');d.className='s';d.innerHTML=`<b>Buyer session ${sid}</b>`+ms.map(m=>`<div class="${m.from==='buyer'?'b':'k'}">${m.from==='buyer'?'Buyer':'You'}: ${m.text.replace(/</g,'&lt;')}</div>`).join('')+
+`<div><input id="in-${sid}" placeholder="Reply as seller"> <button onclick="reply('${sid}')">Send</button></div>`;l.appendChild(d)}}
+async function reply(sid){const i=document.getElementById('in-'+sid);if(!i.value)return;await fetch(`/shops/${SHOP}/api/message`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,text:i.value,from:'seller'})});i.value='';i.blur();load()}
+setInterval(load,2000);load();
+</script></body></html>

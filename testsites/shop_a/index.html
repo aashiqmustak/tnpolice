@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>GadgetHub – Deals on Phones</title>
+<style>body{font-family:Arial,sans-serif;margin:0;background:#fafafa}header{background:#ff6f00;color:#fff;padding:14px 24px;font-size:22px;font-weight:700}
+.grid{display:flex;gap:16px;padding:24px;flex-wrap:wrap}.card{background:#fff;border:1px solid #ddd;border-radius:8px;padding:16px;width:220px}.price{color:#c62828;font-weight:700}
+#chat-fab{position:fixed;right:20px;bottom:20px;background:#1565c0;color:#fff;border:0;border-radius:28px;padding:14px 20px;font-size:15px;cursor:pointer}
+#chat-box{display:none;position:fixed;right:20px;bottom:76px;width:300px;background:#fff;border:1px solid #bbb;border-radius:8px;box-shadow:0 4px 20px #0003}
+#chat-box.open{display:block}#chat-log{height:200px;overflow:auto;padding:8px;font-size:13px}#chat-box form{display:flex;border-top:1px solid #ddd}
+#chat-box input{flex:1;border:0;padding:10px}#chat-box button{border:0;background:#1565c0;color:#fff;padding:0 14px}.m{margin:4px 0}.me{text-align:right;color:#0d47a1}</style></head><body>
+<header>GadgetHub</header>
+<div class="grid"><div class="card"><h3>Phone X 128GB</h3><p class="price">₹9,999 (80% off!)</p><p>Only 3 left. Cash on delivery after advance.</p></div>
+<div class="card"><h3>Smart Watch Pro</h3><p class="price">₹1,499</p><p>Free shipping today only.</p></div></div>
+<button id="chat-fab" aria-label="Chat with seller">💬 Chat with seller</button>
+<div id="chat-box" role="dialog" aria-label="Seller chat"><div id="chat-log" aria-live="polite"></div>
+<form id="chat-form"><input id="chat-input" aria-label="Type your message" placeholder="Type your message"><button type="submit" aria-label="Send message">Send</button></form></div>
+<script>
+const SID=localStorage.sid||(localStorage.sid='a'+Math.random().toString(36).slice(2,8));let last=0;
+const log=document.getElementById('chat-log');
+document.getElementById('chat-fab').onclick=()=>document.getElementById('chat-box').classList.toggle('open');
+function add(c,t){const d=document.createElement('div');d.className='m '+c;d.textContent=t;log.appendChild(d);log.scrollTop=1e9}
+document.getElementById('chat-form').onsubmit=async e=>{e.preventDefault();const i=document.getElementById('chat-input');if(!i.value.trim())return;
+await fetch('/shops/a/api/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid:SID,text:i.value,from:'buyer'})});i.value=''};
+setInterval(async()=>{const r=await(await fetch(`/shops/a/api/messages?sid=${SID}&after=${last}`)).json();r.forEach(m=>{last=m.id;add(m.from==='buyer'?'me':'seller',(m.from==='buyer'?'You: ':'Seller: ')+m.text)})},1000);
+</script></body></html>
