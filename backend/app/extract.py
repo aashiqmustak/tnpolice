@@ -22,6 +22,9 @@ _WORD_DIGITS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", 
 _WORDS_RE = re.compile(r"(?i)\b(?:(?:zero|one|two|three|four|five|six|seven|eight|nine)[\s,\-]+){9}(?:zero|one|two|three|four|five|six|seven|eight|nine)\b")
 
 
+_TAMIL_DIGITS = str.maketrans("௦௧௨௩௪௫௬௭௮௯", "0123456789")  # one character each, so positions stay the same
+
+
 @dataclass
 class Found:
     type: str
@@ -59,6 +62,7 @@ def url_host(raw: str) -> str:
 def extract_patterns(text: str) -> list[Found]:
     out: list[Found] = []
     taken: list[tuple[int, int]] = []
+    original, text = text, text.translate(_TAMIL_DIGITS)
 
     def free(s: int, e: int) -> bool:
         return not any(s < te and e > ts for ts, te in taken)
@@ -66,7 +70,7 @@ def extract_patterns(text: str) -> list[Found]:
     def add(t: str, m_value: str, norm: str, s: int, e: int) -> None:
         if free(s, e):
             taken.append((s, e))
-            out.append(Found(t, m_value, norm, s, e))
+            out.append(Found(t, original[s:e], norm, s, e))  # evidence keeps the characters as sent
 
     for m in URL_RE.finditer(text):
         v = m.group(0).rstrip(".,;:!?")
@@ -153,8 +157,18 @@ SENSITIVE_RE = {
 }
 
 
+# Tanglish and Tamil equivalents (basic coverage)
+_AGE = r"(1[0-7]|[5-9])"
+SENSITIVE_TA_RE = {
+    "threat": re.compile(r"(?i)\b(konn?(uduven|uruven|uduvom|uven)|kolluven|kolven|potruven|vettiduven)\b|(கொன்று(வி)?டுவேன்|கொன்னுடுவேன்|கொல்வேன்|வெட்டிடுவேன்)"),
+    "self_harm": re.compile(r"(?i)\b(tharkolai|thar ?kolai|saaga ?(poren|poraen|porem)|sethu ?(poren|poidaren|poiduven)|saaganum)\b|(தற்கொலை|சாகப் ?போகிறேன்|சாகப் ?போறேன்|சாக வேண்டும்|செத்துப் ?போ(றேன்|கிறேன்))"),
+    "minor": re.compile(rf"(?i)\b(naan|enaku|enakku|enakk)\b\D{{0,20}}(?<!\d){_AGE} ?(vayasu|vayadhu|vayathu)\b|(நான்|எனக்கு)\D{{0,20}}(?<!\d){_AGE} ?(வயது|வயசு)"),
+}
+
+
 def detect_sensitive(text: str) -> str | None:
-    for kind, rx in SENSITIVE_RE.items():
+    text = text.translate(_TAMIL_DIGITS)
+    for kind, rx in [*SENSITIVE_RE.items(), *SENSITIVE_TA_RE.items()]:
         if rx.search(text):
             return kind
     return None

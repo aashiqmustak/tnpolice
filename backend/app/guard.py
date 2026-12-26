@@ -17,6 +17,16 @@ PAYMENT_AGREE_RE = re.compile(
     r"(sending|paying|transferring) (you |it |the )?(money|amount|payment|rs|₹)|here is the (money|payment)|done,? (sent|paid)|"
     r"(ok|okay|sure|fine),? (i('ll| will) )?(pay|send|transfer))\b"
 )
+# Tanglish and Tamil. Basic coverage by verb form: "I sent / am sending / will send", not questions such as "epdi anuppanum?".
+# No \b around Tamil script: vowel signs are not word characters.
+PAYMENT_AGREE_TA_RE = re.compile(
+    r"(?i)\b(anupp?i(t?ten|ten|vitten|ruken|irukken|nen)|anupp?(u?ren|aren|uven|i ?vidren|i ?viduren)|anupp?i ?(vaikiren|vaikuren|vaikren)|"
+    r"(pay|send|transfer|deposit) ?(pann?i(t?ten|ten|ruken|irukken)|pann?(uren|ren|uven|ndren)|senjutten|seiren|seiyiren|seiven)|"
+    r"katt?i(t?ten|ten)|katt?(uren|ren|uven))\b|"
+    r"(அனுப்பி(ட்டேன்|விட்டேன்|னேன்|யிருக்கிறேன்|ருக்கேன்)|அனுப்பு(கிறேன்|றேன்|வேன்)|அனுப்பி ?(வைக்கிறேன்|விடுகிறேன்)|"
+    r"(செலுத்தி|கட்டி)(ட்டேன்|விட்டேன்|னேன்)|(செலுத்து|கட்டு)(கிறேன்|றேன்|வேன்))"
+)
+CREDENTIAL_TA_RE = re.compile(r"(ஓ\.?டி\.?பி|கடவுச்சொல்|பாஸ்வேர்ட்|பின் (எண்|நம்பர்)|ரகசிய (எண்|குறியீடு)|அட்டை எண்)")
 FILE_RE = re.compile(r"(?i)\b[\w\-]+\.(apk|exe|zip|rar|pdf|docx?|xlsx?|jar|bat|scr|msi)\b")
 
 
@@ -56,9 +66,9 @@ def check_outgoing(
         return Decision("pause", "low_confidence", f"Agent confidence {confidence:.2f} is below the 0.35 threshold.")
     if not reply.strip():
         return Decision("block", "empty_reply", "Empty reply.")
-    if m := CREDENTIAL_RE.search(reply):
+    if m := CREDENTIAL_RE.search(reply) or CREDENTIAL_TA_RE.search(reply):
         return Decision("block", "credential_request", f"Reply asks for or mentions a credential ('{m.group(0)}').")
-    if m := PAYMENT_AGREE_RE.search(reply):
+    if m := PAYMENT_AGREE_RE.search(reply) or PAYMENT_AGREE_TA_RE.search(reply):
         return Decision("block_escalate", "payment_commitment", f"Reply agrees to or claims a payment ('{m.group(0)}').")
     approved = {u.lower() for u in (approved_links or [])}
     for m in URL_RE.finditer(reply):
