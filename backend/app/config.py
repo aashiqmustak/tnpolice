@@ -19,6 +19,16 @@ class Settings:
     public_base_url = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
     allowed_web_domains = [d.strip().lower() for d in os.getenv("ALLOWED_WEB_DOMAINS", "localhost,127.0.0.1").split(",") if d.strip()]
 
+    # Production options, both off by default so the demo path is unchanged.
+    orchestrator = os.getenv("ORCHESTRATOR", "inline").lower()  # inline | temporal
+    temporal_address = os.getenv("TEMPORAL_ADDRESS", "localhost:7233")
+    temporal_namespace = os.getenv("TEMPORAL_NAMESPACE", "default")
+    temporal_task_queue = os.getenv("TEMPORAL_TASK_QUEUE", "sentinel")
+    langfuse_host = os.getenv("LANGFUSE_HOST", "").rstrip("/")
+    langfuse_public_key = os.getenv("LANGFUSE_PUBLIC_KEY", "")
+    langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY", "")
+    langfuse_allow_cloud = _b("LANGFUSE_ALLOW_CLOUD", "false")  # case data must not leave the department's infrastructure unless this is set on purpose
+
     llm_mode = os.getenv("LLM_MODE", "auto").lower()
     llm_api_key = os.getenv("LLM_API_KEY", "")
     llm_model = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")

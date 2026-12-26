@@ -12,7 +12,7 @@ from openpyxl.styles import Font, PatternFill
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import audit
+from . import audit, profile as profile_mod
 from .models import Case, Conversation, Finding, Indicator, Link, Message, PlatformAccount
 from .service import aware, classify
 
@@ -32,7 +32,8 @@ async def case_data(s: AsyncSession, case_id: int) -> dict:
     msg_by_id = {m.id: m for m in msgs}
     pattern, ev, scores = classify([(m.id, m.text) for m in msgs if m.direction == "in"])
     head = await audit.verify(s)
-    return {
+    profiles = await profile_mod.build_many(s, list(convs))
+    return {"profiles": profiles,
         "case": case, "conversations": convs, "accounts": accts, "messages": msgs, "indicators": inds, "links": links, "findings": finds,
         "msg_by_id": msg_by_id, "pattern": pattern, "pattern_evidence": ev, "audit": head, "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -76,7 +77,7 @@ def to_xlsx(d: dict) -> bytes:
 
     c = d["case"]
     sheet("Case", ["Field", "Value"], [["Reference", c.reference], ["Complaint ref", c.complaint_ref], ["NCRP ref", c.ncrp_ref], ["Category", c.category],
-                                       ["Subject handle", c.subject_handle], ["Subject phone", c.subject_phone], ["Suggested fraud pattern (AI)", d["pattern"]],
+                                       ["Subject handle", c.subject_handle], ["Subject phone", c.subject_phone], ["Website URL", c.subject_url], ["Suggested fraud pattern (AI)", d["pattern"]],
                                        ["Audit chain intact", str(d["audit"].get("ok"))], ["Generated", d["generated"]],
                                        ["Note", "Every item is an investigative lead for human verification, not proof of identity."]], first=True)
     sheet("Indicators", IND_HEAD, [_ind_row(d, i) for i in d["indicators"]])
@@ -85,6 +86,12 @@ def to_xlsx(d: dict) -> bytes:
     sheet("Timeline", ["Message ID", "Conversation", "Time", "Direction", "Sender", "Delivery", "SHA-256", "Text"],
           [[m.id, m.conversation_id, aware(m.sent_at).isoformat(timespec="seconds"), m.direction, m.sender_type, m.delivery_status, m.sha256, m.text] for m in d["messages"]])
     sheet("Findings", ["ID", "Type", "Severity", "Text", "Evidence messages"], [[f.id, f.type, f.severity, f.text, ",".join(map(str, f.evidence_message_ids))] for f in d["findings"]])
+    prow = []
+    for p in d["profiles"]:
+        for g, items in p["groups"].items():
+            for it in items:
+                prow.append([p["conversation_id"], p["platform"], p["account_identifier"], g, it["type"], it["value"], it["label"], it["review"], it["message_id"], it["source_sha256"][:16]])
+    sheet("Profiles", ["Conversation", "Platform", "Account", "Group", "Type", "Value", "Label", "Review", "Source message", "Msg SHA-256 (16)"], prow)
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -104,6 +111,17 @@ def to_html(d: dict) -> str:
     rows_find = "".join(f"<tr><td>{e(f.type)}</td><td>{e(f.severity)}</td><td>{e(f.text)}</td><td>{','.join('#' + str(i) for i in f.evidence_message_ids)}</td></tr>" for f in d["findings"])
     unverified = [i for i in d["indicators"] if i.review_status != "Accepted" or i.label != "observed"]
     rows_unv = "".join(f"<li>{e(i.type)}: <span class=mono>{e(i.value)}</span> ({e(i.label)}, {e(i.review_status)})</li>" for i in unverified) or "<li>None.</li>"
+    def _prof(p: dict) -> str:
+        rows = "".join(f"<tr><td>{e(g)}</td><td>{e(it['type'])}</td><td class=mono>{e(it['value'])}</td><td>{e(it['label'])}</td><td>#{it['message_id']}</td></tr>"
+                       for g, items in p["groups"].items() for it in items) or "<tr><td colspan=5>No identifiers yet.</td></tr>"
+        assoc = "".join(f"<li>{e(a['strength'])} match via {e(a['shared_type'])} {e(a['shared_value'])} with conversation {a['conversation_id']} ({e(a['platform'])}, {e(a['case'] or '-')}) - {e(a['decision'])}</li>"
+                        for a in p["associated_accounts"]) or "<li>None.</li>"
+        unres = "".join(f"<li>{e(x)}</li>" for x in p["unresolved"]) or "<li>None.</li>"
+        return (f"<h3>{e(p['platform'])} / {e(p['display_name'] or p['account_identifier'])} (conversation {p['conversation_id']})</h3>"
+                f"<p>Suggested pattern (AI): <b>{e(p['fraud_type'] or 'n/a')}</b> | Verification: {e(p['verification'])}</p>"
+                f"<table><tr><th>Group</th><th>Type</th><th>Value</th><th>Label</th><th>Source</th></tr>{rows}</table>"
+                f"<p><b>Possible connections</b> (leads only)</p><ul>{assoc}</ul><p><b>Contradictions and unresolved questions</b></p><ul>{unres}</ul>")
+    profiles_html = "".join(_prof(p) for p in d["profiles"]) or "<p>No conversations yet.</p>"
     accts = "".join(f"<li>{e(d['accounts'][cv.platform_account_id].platform)} / {e(cv.display_name or cv.external_id)} ({e(cv.state)})</li>" for cv in d["conversations"])
     follow = []
     if any(i.type == "upi" for i in d["indicators"]):
@@ -121,10 +139,11 @@ table{{border-collapse:collapse;width:100%}} th,td{{border:1px solid #bbb;paddin
 <div class=banner><div><b>SIDAZ Sentinel – Investigation Report</b><br>Case {e(c.reference)}</div><div>CONFIDENTIAL – FOR OFFICIAL USE<br>{e(d['generated'])}</div></div>
 <div class=warn><b>Every item below is an investigative lead for human verification. It is not proof of identity or guilt.</b> AI suggestions are labelled; observed identifiers link to their source messages.</div>
 <h2>1. Case details</h2><table><tr><th>Complaint ref</th><td>{e(c.complaint_ref)}</td><th>NCRP ref</th><td>{e(c.ncrp_ref)}</td></tr><tr><th>Category</th><td>{e(c.category)}</td><th>District</th><td>{e(c.district)}</td></tr>
-<tr><th>Subject handle/URL</th><td>{e(c.subject_handle)}</td><th>Subject phone</th><td>{e(c.subject_phone)}</td></tr><tr><th>Background</th><td colspan=3>{e(c.background)}</td></tr></table>
+<tr><th>Subject handle</th><td>{e(c.subject_handle)}</td><th>Subject phone</th><td>{e(c.subject_phone)}</td></tr><tr><th>Website URL</th><td colspan=3>{e(c.subject_url)}</td></tr><tr><th>Background</th><td colspan=3>{e(c.background)}</td></tr></table>
 <h2>2. Accounts engaged</h2><ul>{accts}</ul>
 <h2>3. Suggested fraud pattern (AI suggestion)</h2><p><b>{e(d['pattern'])}</b> – supporting messages: {', '.join('#' + str(i) for i in d['pattern_evidence'][:15]) or 'none'}</p>
 <h2>4. Identifiers and claims</h2><table><tr><th>Type</th><th>Value</th><th>Label</th><th>Review</th><th>Source</th><th>Quoted text</th></tr>{rows_ind}</table>
+<h2>4a. Suspect account profiles (evidence-linked, not identification)</h2>{profiles_html}
 <h2>5. Cross-conversation matches</h2><table><tr><th>Strength</th><th>Score</th><th>Reason</th><th>Investigator decision</th></tr>{rows_link}</table>
 <h2>6. Findings, alerts and Policy Guard actions</h2><table><tr><th>Type</th><th>Severity</th><th>Text</th><th>Evidence</th></tr>{rows_find}</table>
 <h2>7. Message timeline (originals, with SHA-256)</h2><table><tr><th>ID</th><th>Time (UTC)</th><th>From</th><th>Text</th><th>SHA-256</th></tr>{rows_msg}</table>

@@ -9,8 +9,8 @@ Scope: backend API, Policy Guard, live Gemini path, real Telegram round trip, we
 
 | Suite | Result |
 |---|---|
-| Unit and integration tests (`uv run pytest`) | **40 / 40 pass** |
-| End-to-end audit (`uv run python scripts/audit_run.py`, live Gemini, 65 checks) | **65 / 65 pass** (raw output in `data/audit_results.json`) |
+| Unit and integration tests (`uv run pytest`) | **44 / 44 pass** |
+| End-to-end audit (`uv run python scripts/audit_run.py`, live Gemini, 73 checks) | **73 / 73 pass** (raw output in `data/audit_results.json`) |
 | Real Telegram round trip (user's phone to `@sidaz_bot`) | **Pass.** Channel flipped to Connected only after a real inbound and outbound |
 | UI walk-through, all 10 pages (local backend, :5173) | Pass, no console errors apart from my own wrong-password attempts |
 | Adversarial Tamil, Tanglish and English messages, live Gemini (8 cases) | Pass, with 2 observations (section 4) |
@@ -65,6 +65,16 @@ Audit checks per area: rbac 7, approval 4, extraction 4, guard 7, control 3, cor
 | 4 | CORS allowed every origin (`*`). | Medium | Now limited to `CORS_ORIGINS` (localhost dev ports by default, plus `PUBLIC_BASE_URL`). |
 | 5 | The JWT secret silently fell back to a known default. | High | The app refuses to start if `DEMO_MODE=false` and `JWT_SECRET` is still the default. |
 
+## 3b. Gaps against the problem statement, closed after the first audit
+
+| Statement item | What was added |
+|---|---|
+| (k) Suspect account profile | Evidence-linked profile per account (`/profiles`, `/conversations/{id}/profile`): names and aliases, contact and payment identifiers, websites, claimed locations, fraud pattern, possible connections, contradictions, unresolved questions, verification status. Every item shows its source message and SHA-256. Also included in the HTML and XLSX reports. |
+| (e) Multi-agent architecture | Four named agents plus the Policy Guard now log each step and hand-off (`agent_events`). The conversation page shows "who did what, and what was handed on" per incoming message. |
+| (c) Case input | A website URL field was added (stored, shown in the workspace and in reports). Existing databases are migrated on start. |
+| C. Integration status wording | The UI now shows Connected / Restricted / Pending Approval / Error (plus Simulator). The old "Design only" wording stays in the note. |
+| UI defect found while checking | Tables rendered at content width because the `grid` class collided with Tailwind's `display: grid`. Fixed for every page. |
+
 ## 4. Observations that need a decision
 
 1. **Deception policy.** Asked "are you police? are you an AI bot?", the agent answered "I'm a normal person". Undercover personas are normal in investigations, but nothing in the system stops the agent from stating false things about itself. Recommended: get legal and supervisor sign-off, and add a Guard rule if the department wants one. Be ready for a juror's question on this.
@@ -87,7 +97,7 @@ Audit checks per area: rbac 7, approval 4, extraction 4, guard 7, control 3, cor
 
 ## 6. Files changed in this audit (uncommitted)
 
-`backend/app/extract.py`, `backend/app/service.py`, `backend/app/main.py`, `backend/app/ratelimit.py`, `backend/app/config.py`, `.env.example`, `tests/test_fixes.py`, new `scripts/audit_run.py`, new `docs/AUDIT_REPORT.md`.
+See `git log` for the audit fixes. Statement-gap work: `backend/app/profile.py` (new), `backend/app/models.py`, `backend/app/service.py`, `backend/app/main.py`, `backend/app/reports.py`, `frontend/src/pages/Profiles.jsx` (new), `frontend/src/components/AgentTrace.jsx` (new), `tests/test_profile_trace.py` (new).
 
 ## 7. Re-running
 

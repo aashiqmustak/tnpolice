@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import audit, extract, guard, llm
+from . import audit, extract, guard, llm, observe, orchestration
 from .config import settings
 from .connectors.base import Connector, InMsg
 from .connectors.messenger import MessengerConnector
@@ -19,7 +19,7 @@ from .connectors.telegram import TelegramConnector
 from .connectors.webchat import WebChatConnector
 from .webagent import WebShopConnector
 from .enrich import enrich
-from .models import (Attachment, AgentNote, Approval, Case, Conversation, Finding, Indicator, Link, Message, PlatformAccount, Session)
+from .models import (AgentEvent, Attachment, AgentNote, Approval, Case, Conversation, Finding, Indicator, Link, Message, PlatformAccount, Session)
 
 CONNECTORS: dict[str, Connector] = {"telegram": TelegramConnector(), "messenger": MessengerConnector(), "webchat": WebChatConnector(), "web": WebShopConnector()}
 REAL_PLATFORMS = {"telegram", "messenger", "web"}  # only these can become "Connected"
@@ -79,6 +79,14 @@ async def active_approval(s: AsyncSession, account_id: int) -> Approval | None:
     return None
 
 
+AGENTS = ("Conversation Agent", "Information Extraction Agent", "Intelligence Correlation Agent", "Profiling and Reporting Agent")
+
+
+async def event(s: AsyncSession, conv_id: int, agent: str, action: str, detail: dict | None = None, message_id: int | None = None, handoff_to: str = "") -> None:
+    """Record one step by a named agent (or the Policy Guard) so the UI can show who did what and what was handed on."""
+    s.add(AgentEvent(conversation_id=conv_id, message_id=message_id, agent=agent, action=action[:256], detail=detail or {}, handoff_to=handoff_to))
+
+
 # ---------- ingest ----------
 async def ingest(connector: Connector, inmsgs: list[InMsg]) -> None:
     for im in inmsgs:
@@ -131,6 +139,13 @@ _process_lock = asyncio.Lock()
 
 
 async def process(conversation_id: int) -> None:
+    """Entry point. With ORCHESTRATOR=temporal the work runs as a retried, durable workflow; if Temporal is unreachable it runs inline."""
+    if orchestration.active() and await orchestration.dispatch_process(conversation_id):
+        return
+    await process_now(conversation_id)
+
+
+async def process_now(conversation_id: int) -> None:
     async with _process_lock:
         await _process(conversation_id)
 
@@ -151,13 +166,26 @@ async def _process(conversation_id: int) -> None:
             await s.commit()
             return
         await reply_to(s, conv, unproc[-1])
+        n_ind = await s.scalar(select(func.count()).select_from(Indicator).where(Indicator.conversation_id == conv.id))
+        await event(s, conv.id, "Profiling and Reporting Agent", f"Updated this account's profile ({n_ind} item(s), each linked to its source message)",
+                    {"indicators": n_ind, "state": conv.state}, unproc[-1].id)
         await s.commit()
 
 
 async def analyse_inbound(s: AsyncSession, conv: Conversation, m: Message) -> None:
     found = extract.extract_patterns(m.text)
+    links_before = await s.scalar(select(func.count()).select_from(Link))
+    new_inds = []
     for f in found:
-        await add_indicator(s, conv, m, f.type, f.value, f.normalised, "observed", f.value, 1.0)
+        ind = await add_indicator(s, conv, m, f.type, f.value, f.normalised, "observed", f.value, 1.0)
+        if ind:
+            new_inds.append(f.type)
+    await event(s, conv.id, "Information Extraction Agent", f"Read the message and found {len(new_inds)} new identifier(s)" if new_inds else "Read the message; no new identifiers",
+                {"new": new_inds, "total_seen": len(found)}, m.id, "Intelligence Correlation Agent" if new_inds else "Conversation Agent")
+    if new_inds:
+        made = (await s.scalar(select(func.count()).select_from(Link))) - links_before
+        await event(s, conv.id, "Intelligence Correlation Agent", f"Compared {len(new_inds)} new identifier(s) with every other conversation: {made} match(es) to review" if made else
+                    f"Compared {len(new_inds)} new identifier(s) with every other conversation: no match", {"matches": made}, m.id, "Conversation Agent")
     inj, sens = extract.detect_injection(m.text), extract.detect_sensitive(m.text)
     d = guard.check_inbound(sens, inj)
     if inj:
@@ -184,7 +212,13 @@ async def add_indicator(s, conv, m, type_, value, norm, label, quote, conf) -> I
 
 async def correlate(s: AsyncSession, ind: Indicator) -> None:
     """Exact and weak matches across conversations. Never merges accounts; the investigator decides each link."""
-    others = (await s.execute(select(Indicator).where(Indicator.id != ind.id, Indicator.conversation_id != ind.conversation_id, Indicator.type == ind.type))).scalars().all()
+    fuzzy = ind.type in {"handle", "domain", "name", "alias"}
+    q = select(Indicator).where(Indicator.id != ind.id, Indicator.conversation_id != ind.conversation_id, Indicator.type == ind.type)
+    if not fuzzy:  # exact-only types are looked up by the indexed value instead of scanning every indicator of that type
+        if ind.type not in extract.IDENTIFIER_TYPES:
+            return
+        q = q.where(Indicator.normalised == ind.normalised)
+    others = (await s.execute(q)).scalars().all()
     for o in others:
         strength, score, reason = None, 1.0, ""
         if o.normalised == ind.normalised and ind.type in extract.IDENTIFIER_TYPES:
@@ -256,7 +290,9 @@ async def reply_to(s: AsyncSession, conv: Conversation, last: Message) -> None:
     preview = "\n".join(f"{h['role'].upper()}: {h['text']}" for h in history)
     inds = (await s.execute(select(Indicator).where(Indicator.conversation_id == conv.id, Indicator.label == "observed"))).scalars().all()
     known = sorted({f"{i.type} already collected" for i in inds})
+    started = datetime.now(timezone.utc)
     out, mode = await llm.converse(history, known, approval.objective, approval.persona, last_shielded)
+    ended = datetime.now(timezone.utc)
 
     reply = extract.unshield(str(out.get("reply", "")), mapping)
     conf = out.get("confidence")
@@ -269,6 +305,12 @@ async def reply_to(s: AsyncSession, conv: Conversation, last: Message) -> None:
                      reason=str(out.get("reason", "")), new_facts=out.get("new_facts") or [], contradictions=out.get("contradictions") or [],
                      proposed_reply=reply, llm_input_preview=preview, llm_mode=mode, guard_action=decision.action, guard_rule=decision.rule)
     s.add(note)
+    await event(s, conv.id, "Conversation Agent", f"Chose next step: {note.intent or 'reply'}", {"next_goal": note.next_goal, "confidence": conf, "mode": mode, "reason": note.reason[:300]}, last.id, "Policy Guard")
+    case_ref = (await s.get(Case, conv.case_id)).reference if conv.case_id else None
+    observe.record_reply(conversation_id=conv.id, case_ref=case_ref, model=settings.llm_model, mode=mode, input_text=preview, output_text=str(out.get("reply", "")), started=started,
+                         ended=ended, guard_action=decision.action, guard_rule=decision.rule, confidence=conf, intent=note.intent)
+    await event(s, conv.id, "Policy Guard", f"{decision.action}" + (f" ({decision.rule})" if decision.rule else ""), {"rule": decision.rule, "reason": decision.reason},
+                last.id, "Profiling and Reporting Agent")
 
     # LLM-derived claims, accepted only if the quote really appears in the source message
     for c in out.get("claims") or []:
@@ -347,6 +389,59 @@ async def activate_approval(approval_id: int) -> None:
         await s.commit()
     for cid in ids:
         await process(cid)
+
+
+async def expire_approval(approval_id: int) -> int:
+    """End the engagements under an approval whose time is up. Returns how many conversations were completed."""
+    async with Session() as s:
+        ap = await s.get(Approval, approval_id)
+        if not ap or ap.status != "Approved" or aware(ap.expires_at) > datetime.now(timezone.utc):
+            return 0
+        ap.status = "Expired"
+        n = 0
+        for c in (await s.execute(select(Conversation).where(Conversation.approval_id == ap.id, Conversation.state.in_(["Active", "Paused"])))).scalars():
+            await set_state(s, c, "Completed", "Approval expired", "system")
+            n += 1
+        await audit.log(s, "system", "approval.expired", f"approval:{ap.id}", {"conversations_ended": n})
+        await s.commit()
+        return n
+
+
+async def expire_due_approvals() -> int:
+    async with Session() as s:
+        due = [a.id for a in (await s.execute(select(Approval).where(Approval.status == "Approved"))).scalars() if aware(a.expires_at) <= datetime.now(timezone.utc)]
+    return sum([await expire_approval(i) for i in due])
+
+
+async def recover() -> dict:
+    """Run once at start-up so a restart never strands work: finish expiries, activate held chats whose scope was approved, and answer unprocessed messages."""
+    out = {"expired": await expire_due_approvals(), "activated": 0, "reprocessed": 0}
+    async with Session() as s:
+        for acct in (await s.execute(select(PlatformAccount))).scalars():
+            ap = await active_approval(s, acct.id)
+            held = (await s.execute(select(Conversation.id).where(Conversation.platform_account_id == acct.id, Conversation.state == "Pending Approval"))).first()
+            if ap and held:
+                out["activated"] += 1
+                asyncio.create_task(activate_approval(ap.id))
+        todo = []
+        for c in (await s.execute(select(Conversation).where(Conversation.state == "Active", Conversation.taken_over.is_(False)))).scalars():
+            n = await s.scalar(select(func.count()).select_from(Message).where(Message.conversation_id == c.id, Message.direction == "in", Message.id > c.last_processed_msg_id))
+            if n:
+                todo.append(c.id)
+    for cid in todo:
+        out["reprocessed"] += 1
+        asyncio.create_task(process(cid))
+    return out
+
+
+async def expiry_sweeper(every: float = 60.0) -> None:
+    """Inline-mode substitute for Temporal's durable timer."""
+    while True:
+        await asyncio.sleep(every)
+        try:
+            await expire_due_approvals()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def run_telegram_polling() -> None:

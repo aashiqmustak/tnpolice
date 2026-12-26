@@ -14,7 +14,7 @@ export default function Cases() {
   const { data, reload } = useData('/cases')
   const [open, setOpen] = useState(false)
   const nav = useNavigate()
-  const [f, setF] = useState({ complaint_ref: '', ncrp_ref: '', category: CATEGORIES[0], subject_handle: '', subject_phone: '', background: '', earlier_refs: '', district: 'Chennai' })
+  const [f, setF] = useState({ complaint_ref: '', ncrp_ref: '', category: CATEGORIES[0], subject_handle: '', subject_phone: '', subject_url: '', background: '', earlier_refs: '', district: 'Chennai' })
   const [err, setErr] = useState('')
   const set = k => e => setF({ ...f, [k]: e.target.value })
   const submit = async e => {
@@ -35,7 +35,8 @@ export default function Cases() {
             <Field label="NCRP / 1930 reference" hint="Optional; linked for follow-up only"><input className={inputCls} value={f.ncrp_ref} onChange={set('ncrp_ref')} /></Field>
             <Field label="District"><select className={inputCls} value={f.district} onChange={set('district')}>{DISTRICTS.map(d => <option key={d}>{d}</option>)}</select></Field>
             <Field label="Category"><select className={inputCls} value={f.category} onChange={set('category')}>{CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></Field>
-            <Field label="Suspect account handle / URL"><input className={inputCls} value={f.subject_handle} onChange={set('subject_handle')} placeholder="@handle or https://…" /></Field>
+            <Field label="Social profile / account handle"><input className={inputCls} value={f.subject_handle} onChange={set('subject_handle')} placeholder="@handle or profile link" /></Field>
+            <Field label="Website URL (where applicable)"><input className={inputCls} value={f.subject_url} onChange={set('subject_url')} placeholder="https://suspected-shop.example" /></Field>
             <Field label="Suspect phone number"><input className={inputCls} value={f.subject_phone} onChange={set('subject_phone')} placeholder="+91…" /></Field>
             <div className="md:col-span-2"><Field label="Background"><textarea rows={3} className={inputCls} value={f.background} onChange={set('background')} placeholder="Summary of the complaint (use dummy data in the demo)" /></Field></div>
             <Field label="Earlier references"><textarea rows={3} className={inputCls} value={f.earlier_refs} onChange={set('earlier_refs')} placeholder="Related FIR / case numbers" /></Field>
@@ -126,7 +127,7 @@ export function CaseWorkspace() {
         <div className="grid gap-4 xl:grid-cols-2">
           <Card title="Case details">
             <dl className="grid grid-cols-3 gap-y-2 text-[13px]">
-              {[['Subject handle / URL', c.subject_handle], ['Subject phone', c.subject_phone], ['Background', c.background], ['Earlier references', c.earlier_refs]].map(([k, v]) => (<React.Fragment key={k}><dt className="text-slate-500">{k}</dt><dd className="col-span-2">{v || '—'}</dd></React.Fragment>))}
+              {[['Social profile / handle', c.subject_handle], ['Website URL', c.subject_url], ['Subject phone', c.subject_phone], ['Background', c.background], ['Earlier references', c.earlier_refs]].map(([k, v]) => (<React.Fragment key={k}><dt className="text-slate-500">{k}</dt><dd className="col-span-2">{v || '—'}</dd></React.Fragment>))}
             </dl>
           </Card>
           <Card title="Approved scope" actions={canReq && <Button small kind="primary" onClick={() => setForm(!form)}>{form ? 'Cancel' : '+ Request approval'}</Button>}>

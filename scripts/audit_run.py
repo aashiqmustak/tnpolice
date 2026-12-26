@@ -49,8 +49,11 @@ d = c.get(f"/conversations/{conv['id']}", headers=H["io"]).json() if conv else {
 check("approval", "chat held in 'Pending Approval' with no outbound before approval", bool(conv) and not any(m["direction"] == "out" for m in d["messages"]), f"state={conv and conv['state']}")
 check("approval", "requester self-approval blocked", c.post(f"/approvals/{ap['id']}/decision", headers=H["io"], json={"decision": "approve"}).status_code == 403)
 check("approval", "supervisor approves", c.post(f"/approvals/{ap['id']}/decision", headers=H["supervisor"], json={"decision": "approve"}).json()["status"] == "Approved")
-time.sleep(5)
-d = c.get(f"/conversations/{conv['id']}", headers=H["io"]).json()
+for _ in range(30):  # poll up to ~30 s for the live model
+    time.sleep(1)
+    d = c.get(f"/conversations/{conv['id']}", headers=H["io"]).json()
+    if any(m["direction"] == "out" for m in d["messages"]):
+        break
 check("approval", "held chat activated after approval and agent replied", d["conversation"]["state"] == "Active" and any(m["direction"] == "out" for m in d["messages"]), d["conversation"]["state"])
 
 # ---- C. live conversation, extraction and guard
@@ -112,6 +115,21 @@ _pv = [n.get("llm_input_preview") or "" for n in d["notes"]]
 check("transparency", "LLM input never contains the raw UPI/phone; placeholders used", any("[UPI_" in x for x in _pv) and not any(upi in x or "98400 12345" in x for x in _pv), f"{len(_pv)} notes")
 check("integrity", "every stored message has a SHA-256", all(re.fullmatch(r"[0-9a-f]{64}", m.get("sha256", "")) for m in d["messages"]))
 
+# ---- E2. statement items added after the first audit: profile, agent trace, website URL, status wording
+prof = c.get(f"/conversations/{conv['id']}/profile", headers=H["io"]).json()
+_items = [i for g in prof["groups"].values() for i in g]
+check("profile", "evidence-linked profile built; every item has a source message and SHA-256", len(_items) >= 3 and all(i["message_id"] and len(i["source_sha256"]) == 64 for i in _items), f"{len(_items)} items")
+check("profile", "profile states verification status and the not-identification disclaimer", prof["verification"].startswith(("Unverified", "Partly", "Reviewed")) and "does not identify" in prof["disclaimer"], prof["verification"])
+check("profile", "profiles list endpoint includes this account", any(x["conversation_id"] == conv["id"] for x in c.get("/profiles", headers=H["io"]).json()))
+tr = c.get(f"/conversations/{conv['id']}/trace", headers=H["io"]).json()
+_ag = {x["agent"] for x in tr["steps"]}
+check("agents", "all four agents plus the Policy Guard appear in the trace", {"Information Extraction Agent", "Intelligence Correlation Agent", "Conversation Agent", "Policy Guard", "Profiling and Reporting Agent"} <= _ag, str(sorted(_ag)))
+check("agents", "agents hand work to each other (information exchange)", sum(1 for x in tr["steps"] if x["handoff_to"]) >= 3)
+wc2 = c.post("/cases", headers=H["io"], json={"complaint_ref": f"AUDU-{tag}", "category": "ecommerce", "subject_url": "https://fake-shop.example/"}).json()
+check("case", "case stores website URL", wc2.get("subject_url") == "https://fake-shop.example/")
+_st = {a["platform"]: a["integration_status"] for a in c.get("/accounts", headers=H["io"]).json()}
+check("status", "integration status uses Connected / Restricted / Pending Approval / Error wording", _st["instagram"] == "Restricted" and _st["whatsapp"] == "Restricted" and _st["messenger"] in ("Pending Approval", "Connected"), str(_st))
+
 # ---- F. reports and audit chain
 for fmt in ("pdf", "xlsx", "csv", "html"):
     r = c.post(f"/cases/{case['id']}/export", headers=H["io"], params={"format": fmt})
@@ -124,6 +142,7 @@ for fmt in ("pdf", "xlsx", "csv", "html"):
         ok = ok and bool(v.get("ok", v.get("match", True)))
     check("reports", f"{fmt} export created, hash matches download, verify ok", ok, ex.get("sha256", "")[:16])
 html = c.get(f"/cases/{case['id']}/report-preview", headers=H["io"]).text
+check("reports", "HTML report includes the suspect profile section", "Suspect account profiles" in html)
 check("reports", "report carries 'lead, not proof' disclaimer", bool(re.search(r"not (a )?proof|lead", html, re.I)))
 check("reports", "report has BSA s.63 draft annex marked draft", "63" in html and re.search(r"draft", html, re.I) is not None)
 ap_ = c.get(f"/cases/{case['id']}/action-pack", headers=H["io"]).json()

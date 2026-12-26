@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, event
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, event, inspect, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -37,6 +37,7 @@ class Case(Base):
     category: Mapped[str] = mapped_column(String(64), default="other")
     subject_handle: Mapped[str] = mapped_column(String(256), default="")
     subject_phone: Mapped[str] = mapped_column(String(32), default="")
+    subject_url: Mapped[str] = mapped_column(String(512), default="")  # website URL, where applicable
     background: Mapped[str] = mapped_column(Text, default="")
     earlier_refs: Mapped[str] = mapped_column(Text, default="")
     district: Mapped[str] = mapped_column(String(64), default="")
@@ -105,6 +106,19 @@ class Message(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     # AI/investigator annotations live in separate rows (agent_notes); the message itself is never changed.
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
+
+
+class AgentEvent(Base):
+    """One step by one named agent (or the Policy Guard), so the investigator can see who did what and what was handed on."""
+    __tablename__ = "agent_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id"), index=True)
+    message_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # the inbound message that triggered the step
+    agent: Mapped[str] = mapped_column(String(48))
+    action: Mapped[str] = mapped_column(String(256))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    handoff_to: Mapped[str] = mapped_column(String(48), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class AgentNote(Base):
@@ -218,3 +232,6 @@ Session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        cols = await conn.run_sync(lambda c: {x["name"] for x in inspect(c).get_columns("cases")})
+        if "subject_url" not in cols:  # lightweight migration for databases created before this column existed
+            await conn.execute(text("ALTER TABLE cases ADD COLUMN subject_url VARCHAR(512) DEFAULT ''"))

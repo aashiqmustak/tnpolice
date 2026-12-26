@@ -14,11 +14,11 @@ from litestar.exceptions import ClientException, NotFoundException, PermissionDe
 from litestar.status_codes import HTTP_200_OK, HTTP_201_CREATED
 from sqlalchemy import func, select
 
-from . import audit, extract, guard, reports, security, service, shops
+from . import audit, extract, guard, observe, orchestration, profile, reports, security, service, shops
 from .ratelimit import limit_public, login_blocked, login_failed, login_ok
 from .config import settings
 from .connectors.messenger import verify_signature
-from .models import (AgentNote, Approval, Case, Conversation, Export, Finding, Indicator, Link, Message, PlatformAccount, Session, User,
+from .models import (AgentEvent, AgentNote, Approval, Case, Conversation, Export, Finding, Indicator, Link, Message, PlatformAccount, Session, User,
                      AuditLog, init_db)
 from .security import authenticated, current_user, require
 from .service import CONNECTORS, aware, bus
@@ -30,7 +30,7 @@ iso = lambda dt: aware(dt).isoformat(timespec="seconds") if dt else None  # noqa
 
 # ---------------- serializers ----------------
 def s_case(c: Case) -> dict:
-    return {k: getattr(c, k) for k in ("id", "reference", "complaint_ref", "ncrp_ref", "category", "subject_handle", "subject_phone", "background", "earlier_refs", "district", "created_by")} | {"created_at": iso(c.created_at)}
+    return {k: getattr(c, k) for k in ("id", "reference", "complaint_ref", "ncrp_ref", "category", "subject_handle", "subject_phone", "subject_url", "background", "earlier_refs", "district", "created_by")} | {"created_at": iso(c.created_at)}
 
 
 def s_approval(a: Approval) -> dict:
@@ -38,8 +38,14 @@ def s_approval(a: Approval) -> dict:
             "message_limit": a.message_limit, "expires_at": iso(a.expires_at), "status": a.status, "requested_by": a.requested_by, "approved_by": a.approved_by, "created_at": iso(a.created_at)}
 
 
+# Wording used by the problem statement: Connected / Restricted / Pending Approval / Error (plus our honest "Simulator").
+INTEGRATION_STATUS = {"Connected": "Connected", "Pending": "Pending Approval", "Design only": "Restricted", "Restricted": "Restricted", "Error": "Error", "Simulator": "Simulator"}
+INTEGRATION_DETAIL = {"Pending": "Not yet proven: needs credentials, platform approval or a real message round trip"}
+
+
 def s_account(a: PlatformAccount) -> dict:
-    return {"id": a.id, "platform": a.platform, "label": a.label, "status": a.status, "note": a.status_note, "verified_inbound": a.verified_inbound,
+    return {"id": a.id, "platform": a.platform, "label": a.label, "status": a.status, "integration_status": INTEGRATION_STATUS.get(a.status, a.status),
+            "integration_detail": INTEGRATION_DETAIL.get(a.status, ""), "note": a.status_note, "verified_inbound": a.verified_inbound,
             "verified_outbound": a.verified_outbound, "capabilities": CONNECTORS[a.platform].capabilities() if a.platform in CONNECTORS else {"initiate_chat": False, "reason": "Connector design only; access pending."}}
 
 
@@ -110,7 +116,8 @@ async def me(request: Request) -> dict:
 @get("/health")
 async def health() -> dict:
     from . import llm
-    return {"ok": True, "llm": "live" if llm.live_enabled() else "mock", "model": settings.llm_model, "telegram_configured": bool(settings.telegram_token), "demo_mode": settings.demo_mode}
+    return {"ok": True, "llm": "live" if llm.live_enabled() else "mock", "model": settings.llm_model, "telegram_configured": bool(settings.telegram_token), "demo_mode": settings.demo_mode,
+            "orchestrator": {"mode": settings.orchestrator, "worker": orchestration.state["worker"], "error": orchestration.state["error"]}, "observability": observe.status()}
 
 
 # ---------------- overview ----------------
@@ -158,7 +165,7 @@ async def create_case(data: dict, request: Request) -> dict:
         n = (await s.scalar(select(func.count()).select_from(Case))) + 1
         ref = f"CASE/{datetime.now().year}/{n:06d}"
         c = Case(reference=ref, complaint_ref=str(data.get("complaint_ref", "")), ncrp_ref=str(data.get("ncrp_ref", "")), category=str(data.get("category", "other")),
-                 subject_handle=str(data.get("subject_handle", "")), subject_phone=str(data.get("subject_phone", "")), background=str(data.get("background", "")),
+                 subject_handle=str(data.get("subject_handle", "")), subject_phone=str(data.get("subject_phone", "")), subject_url=str(data.get("subject_url", "")).strip()[:512], background=str(data.get("background", "")),
                  earlier_refs=str(data.get("earlier_refs", "")), district=str(data.get("district", "")), created_by=u["uid"])
         s.add(c)
         await s.flush()
@@ -227,6 +234,10 @@ async def decide_approval(approval_id: int, data: dict, request: Request) -> dic
         await s.commit()
     if decision == "approve":
         asyncio.create_task(service.activate_approval(approval_id))
+        if orchestration.active():
+            asyncio.create_task(orchestration.schedule_expiry(approval_id, max(0.0, (aware(a.expires_at) - datetime.now(timezone.utc)).total_seconds())))
+    elif decision == "revoke" and orchestration.active():
+        asyncio.create_task(orchestration.cancel_expiry(approval_id))
     return s_approval(a)
 
 
@@ -292,6 +303,45 @@ async def get_conversation(conv_id: int) -> dict:
         sent = sum(1 for m in msgs if m.direction == "out" and m.sender_type == "agent")
         return {"conversation": s_conv(c, acct), "messages": [s_msg(m) for m in msgs], "notes": [s_note(n) for n in notes], "indicators": [s_ind(i) for i in inds],
                 "findings": [s_finding(f) for f in finds], "approval": s_approval(appr) if appr else None, "sent_by_agent": sent}
+
+
+@get("/conversations/{conv_id:int}/profile", guards=[authenticated])
+async def conv_profile(conv_id: int) -> dict:
+    async with Session() as s:
+        c = await s.get(Conversation, conv_id)
+        if not c:
+            raise NotFoundException("Conversation not found")
+        return await profile.build(s, c)
+
+
+@get("/profiles", guards=[authenticated])
+async def list_profiles(case_id: int | None = None) -> list[dict]:
+    async with Session() as s:
+        q = select(Conversation).order_by(Conversation.id.desc())
+        if case_id:
+            q = q.where(Conversation.case_id == case_id)
+        out = []
+        for p in await profile.build_many(s, list((await s.execute(q)).scalars().all())):
+            out.append({k: p[k] for k in ("conversation_id", "case_id", "case_reference", "platform", "account_identifier", "display_name", "state", "fraud_type",
+                                          "verification", "indicator_count", "message_count")} | {"matches": len(p["associated_accounts"]), "contradictions": len(p["contradictions"])})
+        return out
+
+
+@get("/conversations/{conv_id:int}/trace", guards=[authenticated])
+async def conv_trace(conv_id: int) -> dict:
+    """Who did what for each inbound message: extraction -> correlation -> conversation -> Policy Guard -> profiling."""
+    async with Session() as s:
+        c = await s.get(Conversation, conv_id)
+        if not c:
+            raise NotFoundException("Conversation not found")
+        evs = (await s.execute(select(AgentEvent).where(AgentEvent.conversation_id == conv_id).order_by(AgentEvent.id))).scalars().all()
+        msgs = {m.id: m for m in (await s.execute(select(Message).where(Message.conversation_id == conv_id))).scalars()}
+        steps = []
+        for e in evs:
+            m = msgs.get(e.message_id)
+            steps.append({"id": e.id, "message_id": e.message_id, "message_text": (m.text[:90] if m else ""), "agent": e.agent, "action": e.action, "detail": e.detail,
+                          "handoff_to": e.handoff_to, "at": iso(e.created_at)})
+        return {"conversation_id": conv_id, "agents": list(service.AGENTS), "steps": steps}
 
 
 async def _control(conv_id: int, request: Request, action: str, body: dict | None = None) -> dict:
@@ -588,6 +638,8 @@ async def export_case(case_id: int, request: Request, format: str = "pdf") -> di
         s.add(ex)
         await s.flush()
         await audit.log(s, u["sub"], "export.created", f"export:{ex.id}", {"case": case_id, "format": format, "sha256": digest})
+        for cv in d["conversations"]:
+            await service.event(s, cv.id, "Profiling and Reporting Agent", f"Prepared a {format.upper()} report with this account's profile (SHA-256 {digest[:12]}…)", {"export": ex.id})
         await s.commit()
         return {"id": ex.id, "filename": fname, "format": format, "sha256": digest, "bytes": len(blob), "exported_at": iso(ex.exported_at)}
 
@@ -811,6 +863,13 @@ async def lifespan(app: Litestar):
     await init_db()
     await seed()
     tasks = []
+    if orchestration.active():
+        tasks.append(asyncio.create_task(orchestration.run_worker()))
+    else:
+        tasks.append(asyncio.create_task(service.expiry_sweeper()))
+    rec = await service.recover()
+    if any(rec.values()):
+        log.info("Start-up recovery: %s", rec)
     tg = CONNECTORS["telegram"]
     if tg.configured:
         await tg.connect()  # registers the webhook, or deletes it so polling works
@@ -826,7 +885,7 @@ async def lifespan(app: Litestar):
 
 app = Litestar(
     route_handlers=[login, me, health, overview, list_cases, create_case, get_case, request_approval, list_approvals, decide_approval, list_accounts, connect_account,
-                    list_conversations, get_conversation, conv_pause, conv_resume, conv_stop, conv_takeover, conv_release, conv_send, list_indicators, indicator_source,
+                    list_conversations, get_conversation, conv_profile, list_profiles, conv_trace, conv_pause, conv_resume, conv_stop, conv_takeover, conv_release, conv_send, list_indicators, indicator_source,
                     patch_indicator, list_links, link_decision, case_graph, list_findings, ack_finding, list_audit, verify_audit, demo_tamper, demo_repair, export_case,
                     list_exports, download_export, verify_export, action_pack, report_preview, safety_scenarios, safety_run, tg_webhook, meta_verify, meta_webhook,
                     sim_message, sim_poll, web_engagement, live, *shops.HANDLERS],

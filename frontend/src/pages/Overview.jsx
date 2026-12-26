@@ -15,6 +15,8 @@ export default function Overview() {
     <>
       <PageHeader title="Operations Overview" subtitle="Connected channels, approvals waiting, alerts needing an officer, and what the system has produced so far.">
         {health && <Badge tone={health.llm === 'live' ? 'green' : 'amber'}>LLM: {health.llm === 'live' ? `Live (${health.model})` : 'Mock mode (no external call)'}</Badge>}
+        {health?.orchestrator && <Badge tone={health.orchestrator.mode === 'temporal' ? (health.orchestrator.worker === 'running' ? 'green' : 'amber') : 'grey'} className="ml-2">Orchestration: {health.orchestrator.mode === 'temporal' ? `Temporal (${health.orchestrator.worker})` : 'Inline'}</Badge>}
+        {health?.observability && <Badge tone={health.observability.enabled ? 'green' : 'grey'} className="ml-2" title={health.observability.reason || health.observability.host}>Tracing: {health.observability.enabled ? (health.observability.self_hosted ? 'Langfuse (self-hosted)' : 'Langfuse Cloud') : 'Off'}</Badge>}
       </PageHeader>
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
         <Stat label="Open cases" value={data.cases} />
@@ -32,7 +34,7 @@ export default function Overview() {
               {data.accounts.map(a => (
                 <tr key={a.id}>
                   <td className="font-medium">{a.label}</td>
-                  <td><StatusBadge status={a.status} /></td>
+                  <td><StatusBadge status={a.integration_status || a.status} />{a.integration_detail && <div className="mt-0.5 max-w-[170px] text-[10.5px] leading-tight text-slate-500">{a.integration_detail}</div>}</td>
                   <td className="text-xs text-slate-500">{['telegram', 'messenger'].includes(a.platform) ? `in ${a.verified_inbound ? '✔' : '–'} · out ${a.verified_outbound ? '✔' : '–'}` : '—'}</td>
                   <td className="max-w-[320px] text-xs text-slate-600">{a.note}{a.capabilities?.reason ? <div className="text-slate-400">{a.capabilities.reason}</div> : null}</td>
                   <td>{!['instagram', 'whatsapp', 'x'].includes(a.platform) && <Button small onClick={() => check(a.id)}>Check</Button>}</td>

@@ -6,6 +6,7 @@ import Overview from './pages/Overview.jsx'
 import Cases, { CaseWorkspace } from './pages/Cases.jsx'
 import Conversations, { ConversationView } from './pages/Conversations.jsx'
 import Leads from './pages/Leads.jsx'
+import Profiles, { ProfileView } from './pages/Profiles.jsx'
 import GraphPage from './pages/GraphPage.jsx'
 import Reports from './pages/Reports.jsx'
 import Approvals from './pages/Approvals.jsx'
@@ -14,7 +15,7 @@ import SafetyLab from './pages/SafetyLab.jsx'
 import Simulator from './pages/Simulator.jsx'
 
 const NAV = [
-  ['/', 'Overview', '▦'], ['/cases', 'Cases', '▤'], ['/approvals', 'Approvals', '✔'], ['/conversations', 'Conversations', '✉'], ['/leads', 'Leads', '◎'],
+  ['/', 'Overview', '▦'], ['/cases', 'Cases', '▤'], ['/approvals', 'Approvals', '✔'], ['/conversations', 'Conversations', '✉'], ['/profiles', 'Suspect Profiles', '☷'], ['/leads', 'Leads', '◎'],
   ['/graph', 'Relationship Graph', '⌬'], ['/reports', 'Reports & Action Packs', '▣'], ['/audit', 'Audit & Integrity', '⛓'], ['/safety', 'Safety Lab', '⛨'],
 ]
 const ROLE = { io: 'Investigating Officer', supervisor: 'Supervisor', auditor: 'Auditor', admin: 'Administrator' }
@@ -127,6 +128,8 @@ export default function App() {
         <Route path="approvals" element={<Approvals />} />
         <Route path="conversations" element={<Conversations />} />
         <Route path="conversations/:id" element={<ConversationView />} />
+        <Route path="profiles" element={<Profiles />} />
+        <Route path="profiles/:id" element={<ProfileView />} />
         <Route path="leads" element={<Leads />} />
         <Route path="graph" element={<GraphPage />} />
         <Route path="reports" element={<Reports />} />

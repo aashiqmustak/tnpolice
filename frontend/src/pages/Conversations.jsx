@@ -1,3 +1,4 @@
+import AgentTrace from '../components/AgentTrace.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, fmtTime, getUser, useData } from '../api.js'
@@ -61,7 +62,7 @@ export function ConversationView() {
   const sentByAgent = data.sent_by_agent
   return (
     <>
-      <PageHeader title={`${platformName(c.platform)} · ${c.display_name || c.external_id}`} subtitle={c.case_id ? <Link className="underline" to={`/cases/${c.case_id}`}>Open case workspace →</Link> : 'Not yet attached to a case (waiting for an approved scope)'}>
+      <PageHeader title={`${platformName(c.platform)} · ${c.display_name || c.external_id}`} subtitle={c.case_id ? <><Link className="underline" to={`/cases/${c.case_id}`}>Open case workspace →</Link> · <Link className="underline" to={`/profiles/${c.id}`}>View suspect account profile →</Link></> : 'Not yet attached to a case (waiting for an approved scope)'}>
         <StatusBadge status={c.state} />{c.taken_over && <Badge tone="violet">Officer control</Badge>}
         {can && (
           <>
@@ -123,6 +124,7 @@ export function ConversationView() {
           </Card>
         </div>
       </div>
+      <div className="mt-4"><AgentTrace convId={id} version={messages.length + findings.length} /></div>
       <SourceDrawer indicator={pick} onClose={() => setPick(null)} />
       {why && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-6" onClick={() => setWhy(null)}>

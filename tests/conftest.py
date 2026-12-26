@@ -14,3 +14,16 @@ if os.getenv("TEST_DATABASE_URL"):  # pytest uses one event loop per test; async
 
     _make = _sa.create_async_engine
     _sa.create_async_engine = lambda url, **kw: _make(url, **{**kw, "poolclass": NullPool})
+
+
+import asyncio
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _fresh_process_lock():
+    """pytest gives every test its own event loop; the module-level lock must not stay bound to an earlier one."""
+    from app import service
+    service._process_lock = asyncio.Lock()
+    yield

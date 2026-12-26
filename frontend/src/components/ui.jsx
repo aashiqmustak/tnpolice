@@ -12,7 +12,7 @@ export const Badge = ({ tone = 'grey', children, className }) => (
 )
 
 export const statusTone = s => ({ Connected: 'green', Active: 'green', Accepted: 'green', Approved: 'green', Completed: 'blue', Simulator: 'violet', Pending: 'amber', 'Pending Approval': 'amber', Requested: 'amber',
-  Paused: 'amber', Error: 'red', Failed: 'red', Rejected: 'red', Revoked: 'red', 'Design only': 'grey' }[s] || 'grey')
+  Paused: 'amber', Error: 'red', Failed: 'red', Rejected: 'red', Revoked: 'red', 'Design only': 'grey', Restricted: 'grey', Expired: 'grey' }[s] || 'grey')
 export const StatusBadge = ({ status }) => <Badge tone={statusTone(status)}>{status}</Badge>
 
 export const labelTone = l => ({ observed: 'green', claim: 'amber', inference: 'violet' }[l] || 'grey')
