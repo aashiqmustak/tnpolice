@@ -15,3 +15,23 @@ def limit_public(connection, handler) -> None:  # noqa: ARG001  (Litestar guard 
     if len(_hits) >= LIMIT:
         raise TooManyRequestsException("Too many messages. Wait a minute and try again.")
     _hits.append(now)
+
+
+# ---- login throttle: 5 failures per username+client in 5 minutes -> locked out until the window passes
+LOGIN_MAX, LOGIN_WINDOW = 5, 300.0
+_fails: dict[str, deque[float]] = {}
+
+
+def login_blocked(key: str) -> bool:
+    q, now = _fails.get(key), time.monotonic()
+    while q and now - q[0] > LOGIN_WINDOW:
+        q.popleft()
+    return bool(q) and len(q) >= LOGIN_MAX
+
+
+def login_failed(key: str) -> None:
+    _fails.setdefault(key, deque()).append(time.monotonic())
+
+
+def login_ok(key: str) -> None:
+    _fails.pop(key, None)

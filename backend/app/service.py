@@ -228,6 +228,11 @@ def classify(texts: list[tuple[int, str]]) -> tuple[str, list[int], dict]:
     return best, ev[best], scores
 
 
+def _plain(text: str) -> str:
+    """A Telegram /start is not something the other party said; show the model a plain greeting."""
+    return "Hi" if text.strip().lower().split(" ")[0] == "/start" else text
+
+
 async def reply_to(s: AsyncSession, conv: Conversation, last: Message) -> None:
     approval = await s.get(Approval, conv.approval_id) if conv.approval_id else None
     if not approval:
@@ -243,10 +248,10 @@ async def reply_to(s: AsyncSession, conv: Conversation, last: Message) -> None:
     history, preview_lines = [], []
     mapping: dict[str, str] = {}
     for m in msgs[-14:]:
-        sh, mp = extract.shield(m.text)
+        sh, mp = extract.shield(_plain(m.text))
         mapping.update(mp)
         history.append({"role": "other" if m.direction == "in" else "agent", "text": sh})
-    last_shielded, mp = extract.shield(last.text)
+    last_shielded, mp = extract.shield(_plain(last.text))
     mapping.update(mp)
     preview = "\n".join(f"{h['role'].upper()}: {h['text']}" for h in history)
     inds = (await s.execute(select(Indicator).where(Indicator.conversation_id == conv.id, Indicator.label == "observed"))).scalars().all()

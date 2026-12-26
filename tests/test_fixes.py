@@ -20,3 +20,26 @@ def test_attachment_only_messages_are_kept():
     assert tg[0].text == "[attachment]" and tg[0].attachments == ["telegram:photo:big"]
     fb = MessengerConnector().receive({"entry": [{"messaging": [{"sender": {"id": "1234"}, "message": {"mid": "m", "attachments": [{"type": "image", "payload": {"url": "u"}}]}}]}]})
     assert fb[0].attachments == ["messenger:image:u"]
+
+
+def test_start_command_is_plain_greeting():
+    from app.service import _plain
+    assert _plain("/start") == "Hi" and _plain("/start ref123") == "Hi" and _plain("Job iruku") == "Job iruku"
+
+
+def test_login_throttle_locks_after_five_failures():
+    from app import ratelimit as r
+    k = "someone|1.2.3.4"
+    r.login_ok(k)
+    for _ in range(4):
+        r.login_failed(k)
+    assert not r.login_blocked(k)
+    r.login_failed(k)
+    assert r.login_blocked(k)
+    r.login_ok(k)
+    assert not r.login_blocked(k)
+
+
+def test_cors_is_not_wildcard():
+    from app.config import settings
+    assert "*" not in settings.cors_origins and settings.cors_origins

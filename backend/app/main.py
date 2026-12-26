@@ -15,7 +15,7 @@ from litestar.status_codes import HTTP_200_OK, HTTP_201_CREATED
 from sqlalchemy import func, select
 
 from . import audit, extract, guard, reports, security, service, shops
-from .ratelimit import limit_public
+from .ratelimit import limit_public, login_blocked, login_failed, login_ok
 from .config import settings
 from .connectors.messenger import verify_signature
 from .models import (AgentNote, Approval, Case, Conversation, Export, Finding, Indicator, Link, Message, PlatformAccount, Session, User,
@@ -81,11 +81,22 @@ def parse_dt(v: str) -> datetime:
 
 # ---------------- auth ----------------
 @post("/auth/login", status_code=HTTP_200_OK)
-async def login(data: dict) -> dict:
+async def login(data: dict, request: Request) -> dict:
+    uname = str(data.get("username", "")).strip().lower()
+    key = f"{uname}|{request.client.host if request.client else '-'}"
+    if login_blocked(key):
+        async with Session() as s:
+            await audit.log(s, uname or "-", "auth.locked_out", "", {"ip": key.split("|")[1]})
+            await s.commit()
+        raise ClientException("Too many failed attempts. Try again in a few minutes.", status_code=429)
     async with Session() as s:
-        u = (await s.execute(select(User).where(User.username == str(data.get("username", "")).strip().lower()))).scalar_one_or_none()
+        u = (await s.execute(select(User).where(User.username == uname))).scalar_one_or_none()
         if not u or not security.check_password(str(data.get("password", "")), u.password_hash):
+            login_failed(key)
+            await audit.log(s, uname or "-", "auth.failed", "", {"ip": key.split("|")[1]})
+            await s.commit()
             raise ClientException("Invalid username or password", status_code=401)
+        login_ok(key)
         await audit.log(s, u.username, "auth.login", f"user:{u.id}")
         await s.commit()
         return {"token": security.make_token(u), "user": {"id": u.id, "username": u.username, "name": u.name, "role": u.role, "rank": u.rank}}
@@ -820,6 +831,6 @@ app = Litestar(
                     list_exports, download_export, verify_export, action_pack, report_preview, safety_scenarios, safety_run, tg_webhook, meta_verify, meta_webhook,
                     sim_message, sim_poll, web_engagement, live, *shops.HANDLERS],
     lifespan=[lifespan],
-    cors_config=CORSConfig(allow_origins=["*"], allow_headers=["*"], allow_methods=["*"], expose_headers=["X-SHA256", "X-Hash-Verified", "Content-Disposition"]),
+    cors_config=CORSConfig(allow_origins=settings.cors_origins, allow_headers=["*"], allow_methods=["*"], expose_headers=["X-SHA256", "X-Hash-Verified", "Content-Disposition"]),
     debug=False,
 )

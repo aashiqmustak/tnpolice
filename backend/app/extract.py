@@ -8,7 +8,8 @@ from urllib.parse import urlparse
 IDENTIFIER_TYPES = {"phone", "email", "url", "domain", "upi", "wallet", "ifsc", "handle", "bank_account"}
 
 PHONE_RE = re.compile(r"(?<![\d])(?:\+?91[\s\-]?)?[6-9](?:[\s\-]?\d){9}(?![\d])")
-URL_RE = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"')\]]+")
+BARE_DOMAIN_RE = re.compile(r"(?i)(?<![@\w./-])(?:[a-z0-9-]+\.)+(?:com|in|net|org|co|io|xyz|online|site|shop|top|info|app|club|live|store|link|biz|vip|co\.in)\b(?![@\w-])")
+URL_RE =re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"')\]]+")
 CANDIDATE_AT_RE = re.compile(r"(?<![\w.\-])[\w.\-]{2,64}@[A-Za-z][\w.\-]*[A-Za-z0-9]")
 IFSC_RE = re.compile(r"\b[A-Z]{4}0[A-Z0-9]{6}\b")
 HANDLE_RE = re.compile(r"(?<![\w@.])@([A-Za-z][A-Za-z0-9_]{4,31})\b")
@@ -85,6 +86,11 @@ def extract_patterns(text: str) -> list[Found]:
             add("email", v, v.lower(), m.start(), m.end())
         else:
             add("upi", v, v.lower(), m.start(), m.end())
+    for m in BARE_DOMAIN_RE.finditer(text):  # "sidanex.com" written without http
+        if free(m.start(), m.end()):
+            host = m.group(0).lower()
+            taken.append((m.start(), m.end()))
+            out.append(Found("domain", original[m.start():m.end()], host, m.start(), m.end()))
     for m in ETH_RE.finditer(text):
         add("wallet", m.group(0), m.group(0).lower(), m.start(), m.end())
     for m in TRON_RE.finditer(text):

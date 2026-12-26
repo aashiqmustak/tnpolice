@@ -15,6 +15,7 @@ class Settings:
     database_url = os.getenv("DATABASE_URL", f"sqlite+aiosqlite:///{ROOT}/data/sentinel.db")
     jwt_secret = os.getenv("JWT_SECRET", "dev-secret-change-me")
     demo_mode = _b("DEMO_MODE", "true")
+    cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174").split(",") if o.strip()]
     public_base_url = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
     allowed_web_domains = [d.strip().lower() for d in os.getenv("ALLOWED_WEB_DOMAINS", "localhost,127.0.0.1").split(",") if d.strip()]
 
@@ -37,5 +38,9 @@ class Settings:
 
 
 settings = Settings()
+if settings.public_base_url and settings.public_base_url not in settings.cors_origins:
+    settings.cors_origins.append(settings.public_base_url)
+if settings.jwt_secret == "dev-secret-change-me" and not settings.demo_mode:
+    raise RuntimeError("Set JWT_SECRET to a long random value before running with DEMO_MODE=false")
 for d in (settings.data_dir, settings.export_dir, settings.evidence_dir):
     d.mkdir(parents=True, exist_ok=True)
