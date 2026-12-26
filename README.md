@@ -90,10 +90,11 @@ The model never decides what is allowed. These rules run in code on every reply,
 | Channel | How it connects |
 |---|---|
 | Telegram | Official Bot API, polling (no public URL needed) or webhook |
-| Facebook Messenger | Signature-verified webhook and the Send API |
+| Facebook Messenger | Signature-verified webhook (`/webhooks/meta`) and the Send API |
+| WhatsApp | Cloud API test number; same signed webhook, replies via the Graph `messages` edge. Code complete, live round trip pending |
 | E-commerce websites | A Playwright browser that reads page roles and labels instead of fixed selectors, with an LLM choosing elements and a heuristic fallback. Saves a screenshot, the HTML and a hash as evidence |
 | Web chat simulator | Built-in test channel, always labelled **Simulator** |
-| Instagram, WhatsApp, X | Connector designs only; shown as **Restricted** |
+| Instagram, X | Connector designs only; shown as **Restricted** |
 
 A channel shows **Connected** only after a real message has gone in *and* a reply has gone out.
 
@@ -115,7 +116,8 @@ A channel shows **Connected** only after a real message has gone in *and* a repl
 | Telegram | **Live, verified** with a real round trip |
 | Facebook Messenger | Code complete; **live round trip not yet demonstrated** (Meta approval and test roles pending) |
 | E-commerce agent on two differently built test shops, CAPTCHA stop | Working on our own test shops |
-| Instagram, WhatsApp, X | Design only |
+| WhatsApp | Code complete; live round trip pending Meta test credentials |
+| Instagram, X | Design only |
 | Extraction, privacy shield, quote check | Working |
 | Policy Guard (including Tamil and Tanglish) | Working, unit-tested and live-tested |
 | Correlation (exact and weak), graph, mule-cluster highlight | Working |
@@ -161,7 +163,7 @@ Copy `.env.example` to `.env`. Everything is optional and degrades honestly.
 |---|---|
 | `LLM_API_KEY`, `LLM_MODEL`, `LLM_MODE` | Gemini key. Without a key the app uses a rule-based mock and says so in the UI. **Free tier: use dummy data only**, as inputs may be reviewed by the provider |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_MODE` | Bot token from @BotFather. `polling` needs no public URL; `webhook` needs `PUBLIC_BASE_URL` |
-| `META_APP_SECRET`, `META_PAGE_TOKEN`, `META_VERIFY_TOKEN` | Messenger test Page. Webhook path `/webhooks/messenger` |
+| `META_APP_SECRET`, `META_VERIFY_TOKEN`, `META_PAGE_TOKEN`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | Meta test app. One webhook for both: `/webhooks/meta` |
 | `ALLOWED_WEB_DOMAINS` | Domains the website agent may open (default `localhost,127.0.0.1`) |
 | `DATABASE_URL` | Postgres (`postgresql+asyncpg://…`); SQLite by default |
 | `JWT_SECRET`, `DEMO_MODE`, `DEMO_PASSWORD` | Set a real secret and `DEMO_MODE=false` on any public deployment. `DEMO_PASSWORD` replaces `sentinel123` when the database is first seeded |
@@ -241,7 +243,7 @@ Adding a platform means writing one connector with the standard functions (conne
 
 ## 10. Testing and audit
 ```bash
-uv run pytest -q                       # 57 tests (extraction, Guard, pipeline, profiles, queries, production options)
+uv run pytest -q                       # 61 tests (extraction, Guard, pipeline, profiles, queries, production options)
 uv run python scripts/audit_run.py     # 73 end-to-end checks against the running API
 ```
 `audit_run.py` exercises access control, the approval gate, live Gemini conversations, the Guard, correlation, provenance, reports, the audit chain, webhooks, channel-label honesty and the website agent, and writes `data/audit_results.json`.
@@ -262,7 +264,7 @@ Do not run a local backend with the same bot token in polling mode; it removes t
 - **Start-up recovery** always runs: it ends expired approvals and answers any message stranded by a restart.
 
 ## 12. Known limitations
-- Only Telegram has been demonstrated live. Messenger depends on Meta approval and test roles; Instagram, WhatsApp and X are designs.
+- Only Telegram has been demonstrated live. Messenger and WhatsApp are coded and signature-tested but await live test credentials; Instagram and X are designs.
 - A new chatter joins the newest live approval on a channel, so one bot cannot separate two simultaneous approved cases.
 - Agents are a coordinated pipeline on plain Gemini calls, not an agent framework such as Agno.
 - Attachments store only the platform reference; files are not downloaded or hashed.

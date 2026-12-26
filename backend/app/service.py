@@ -16,13 +16,14 @@ from .config import settings
 from .connectors.base import Connector, InMsg
 from .connectors.messenger import MessengerConnector
 from .connectors.telegram import TelegramConnector
+from .connectors.whatsapp import WhatsAppConnector
 from .connectors.webchat import WebChatConnector
 from .webagent import WebShopConnector
 from .enrich import enrich
 from .models import (AgentEvent, Attachment, AgentNote, Approval, Case, Conversation, Finding, Indicator, Link, Message, PlatformAccount, Session)
 
-CONNECTORS: dict[str, Connector] = {"telegram": TelegramConnector(), "messenger": MessengerConnector(), "webchat": WebChatConnector(), "web": WebShopConnector()}
-REAL_PLATFORMS = {"telegram", "messenger", "web"}  # only these can become "Connected"
+CONNECTORS: dict[str, Connector] = {"telegram": TelegramConnector(), "messenger": MessengerConnector(), "whatsapp": WhatsAppConnector(), "webchat": WebChatConnector(), "web": WebShopConnector()}
+REAL_PLATFORMS = {"telegram", "messenger", "whatsapp", "web"}  # only these can become "Connected"
 
 
 def aware(dt: datetime | None) -> datetime | None:

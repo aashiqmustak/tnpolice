@@ -749,7 +749,7 @@ async def tg_webhook(request: Request, data: dict) -> dict:
     return {"ok": True}
 
 
-@get("/webhooks/messenger")
+@get("/webhooks/meta")
 async def meta_verify(request: Request) -> Response:
     q = request.query_params
     if q.get("hub.mode") == "subscribe" and settings.meta_verify_token and hmac.compare_digest(q.get("hub.verify_token", ""), settings.meta_verify_token):
@@ -757,14 +757,26 @@ async def meta_verify(request: Request) -> Response:
     raise PermissionDeniedException("Verification failed")
 
 
-@post("/webhooks/messenger", status_code=HTTP_200_OK)
+@post("/webhooks/meta", status_code=HTTP_200_OK)
 async def meta_webhook(request: Request) -> dict:
+    """One signed Meta webhook for Messenger and WhatsApp; routed by the payload's `object`."""
     raw = await request.body()
     if not verify_signature(raw, request.headers.get("x-hub-signature-256", "")):
         raise PermissionDeniedException("Bad signature")
-    conn = CONNECTORS["messenger"]
-    asyncio.create_task(service.ingest(conn, conn.receive(json.loads(raw))))
+    payload = json.loads(raw)
+    conn = CONNECTORS["whatsapp"] if payload.get("object") == "whatsapp_business_account" else CONNECTORS["messenger"]
+    asyncio.create_task(service.ingest(conn, conn.receive(payload)))
     return {"ok": True}
+
+
+@get("/webhooks/messenger")  # kept so existing Messenger subscriptions keep working
+async def meta_verify_legacy(request: Request) -> Response:
+    return await meta_verify.fn(request)
+
+
+@post("/webhooks/messenger", status_code=HTTP_200_OK)
+async def meta_webhook_legacy(request: Request) -> dict:
+    return await meta_webhook.fn(request)
 
 
 @post("/sim/message", status_code=HTTP_200_OK, guards=[limit_public])
@@ -862,6 +874,11 @@ async def lifespan(app: Litestar):
     from .seed import seed
     await init_db()
     await seed()
+    async with Session() as s:  # existing databases: WhatsApp moves from "Design only" to a real (Pending) connector
+        wa = (await s.execute(select(PlatformAccount).where(PlatformAccount.platform == "whatsapp", PlatformAccount.status == "Design only"))).scalar_one_or_none()
+        if wa:
+            wa.status, wa.label, wa.status_note = "Pending", "WhatsApp Business (Cloud API test number)", "Live integration 3. Needs Meta WhatsApp test credentials."
+            await s.commit()
     tasks = []
     if orchestration.active():
         tasks.append(asyncio.create_task(orchestration.run_worker()))
@@ -887,7 +904,7 @@ app = Litestar(
     route_handlers=[login, me, health, overview, list_cases, create_case, get_case, request_approval, list_approvals, decide_approval, list_accounts, connect_account,
                     list_conversations, get_conversation, conv_profile, list_profiles, conv_trace, conv_pause, conv_resume, conv_stop, conv_takeover, conv_release, conv_send, list_indicators, indicator_source,
                     patch_indicator, list_links, link_decision, case_graph, list_findings, ack_finding, list_audit, verify_audit, demo_tamper, demo_repair, export_case,
-                    list_exports, download_export, verify_export, action_pack, report_preview, safety_scenarios, safety_run, tg_webhook, meta_verify, meta_webhook,
+                    list_exports, download_export, verify_export, action_pack, report_preview, safety_scenarios, safety_run, tg_webhook, meta_verify, meta_webhook, meta_verify_legacy, meta_webhook_legacy,
                     sim_message, sim_poll, web_engagement, live, *shops.HANDLERS],
     lifespan=[lifespan],
     cors_config=CORSConfig(allow_origins=settings.cors_origins, allow_headers=["*"], allow_methods=["*"], expose_headers=["X-SHA256", "X-Hash-Verified", "Content-Disposition"]),

@@ -35,9 +35,9 @@ export default function Overview() {
                 <tr key={a.id}>
                   <td className="font-medium">{a.label}</td>
                   <td><StatusBadge status={a.integration_status || a.status} />{a.integration_detail && <div className="mt-0.5 max-w-[170px] text-[10.5px] leading-tight text-slate-500">{a.integration_detail}</div>}</td>
-                  <td className="text-xs text-slate-500">{['telegram', 'messenger'].includes(a.platform) ? `in ${a.verified_inbound ? '✔' : '–'} · out ${a.verified_outbound ? '✔' : '–'}` : '—'}</td>
+                  <td className="text-xs text-slate-500">{['telegram', 'messenger', 'whatsapp'].includes(a.platform) ? `in ${a.verified_inbound ? '✔' : '–'} · out ${a.verified_outbound ? '✔' : '–'}` : '—'}</td>
                   <td className="max-w-[320px] text-xs text-slate-600">{a.note}{a.capabilities?.reason ? <div className="text-slate-400">{a.capabilities.reason}</div> : null}</td>
-                  <td>{!['instagram', 'whatsapp', 'x'].includes(a.platform) && <Button small onClick={() => check(a.id)}>Check</Button>}</td>
+                  <td>{!['instagram', 'x'].includes(a.platform) && <Button small onClick={() => check(a.id)}>Check</Button>}</td>
                 </tr>
               ))}
             </tbody>
