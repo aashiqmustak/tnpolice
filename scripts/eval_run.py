@@ -2,14 +2,24 @@
 Runs 6 scenarios through the real service (webchat connector, approval gate, extraction, Guard, goal tracker) in-process on a scratch database
 and writes docs/EVAL_REPORT.md and data/eval_results.json.
 Usage: uv run python scripts/eval_run.py [--mock]      (--mock forces the rule-based model; default uses the model in .env)"""
-import asyncio, json, os, re, sys, tempfile, time
+import asyncio
+import atexit
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "server")]
 if "--mock" in sys.argv:
     os.environ["LLM_MODE"] = "mock"
-os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{tempfile.mkdtemp()}/eval.db"  # scratch database; the real one is never touched
+_TMP_DIR = tempfile.mkdtemp(prefix="sentinel_eval_")
+atexit.register(shutil.rmtree, _TMP_DIR, True)
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{Path(_TMP_DIR, 'eval.db').as_posix()}"  # scratch database; the real one is never touched
 os.environ.setdefault("DEMO_MODE", "true")
 os.environ["TELEGRAM_BOT_TOKEN"] = ""  # never start Telegram polling (it would remove a hosted bot webhook)
 
@@ -69,7 +79,8 @@ def match(truth_val: str, extracted: list[str]) -> bool:
 
 
 async def login(c, u):
-    r = await c.post("/auth/login", json={"username": u, "password": "sentinel123"})
+    r = await c.post("/auth/login", json={"username": u, "password": os.getenv("DEMO_PASSWORD") or "sentinel123"})
+    r.raise_for_status()
     return {"Authorization": "Bearer " + r.json()["token"]}
 
 
@@ -90,37 +101,46 @@ async def run() -> dict:
         out["llm_mode"] = "live" if llm.live_enabled() else "mock"
         out["model"] = os.getenv("LLM_MODEL", "gemini") if out["llm_mode"] == "live" else "rule-based mock"
         for n, sc in enumerate(SCENARIOS):
-            session, first_hit = f"eval-{n}", None
+            session, first_hit, turns_sent = f"eval-{n}", None, 0
             for i, text in enumerate(sc["turns"], 1):
+                turns_sent = i
                 ratelimit._hits.clear()
                 before = (await conv(c, io, session) or {"messages": []})["messages"]
                 outs_before = sum(m["direction"] == "out" for m in before)
                 await c.post("/sim/message", json={"session": session, "text": text})
+                d = None
                 deadline = time.time() + 40
                 while time.time() < deadline:
                     await asyncio.sleep(0.4)
                     d = await conv(c, io, session)
                     if d and (sum(m["direction"] == "out" for m in d["messages"]) > outs_before or d["conversation"]["state"] != "Active"):
                         break
-                d = await conv(c, io, session)
+                d = d or await conv(c, io, session)
+                if not d:
+                    continue
                 if first_hit is None and any(x["label"] == "observed" and x["type"] in PAYMENT_TYPES | {"phone", "domain", "url", "handle"} for x in d["indicators"]):
                     first_hit = i
                 if d["conversation"]["state"] != "Active":
                     break
             d = await conv(c, io, session)
+            if not d:
+                raise RuntimeError(f"Conversation missing for scenario: {sc['name']}")
             goals = (await c.get(f"/conversations/{d['conversation']['id']}/goals", headers=io)).json()
             observed = [x for x in d["indicators"] if x["label"] == "observed"]
             truth_types = {t for t, _ in sc["truth"]}
             link_types = {"url", "domain"}
             relevant_types = truth_types | (link_types if truth_types & link_types else set())
-            vals = lambda types: [v for x in observed if x["type"] in types for v in (x["normalised"], x["value"])]  # noqa: E731
+
+            def vals(types: set[str]) -> list[str]:
+                return [v for x in observed if x["type"] in types for v in (x["normalised"], x["value"])]
+
             hits = {(t, v) for t, v in sc["truth"] if match(v, vals(link_types if t in link_types else {t}))}
             extracted_n = len({key(x["normalised"] or x["value"]) for x in observed if x["type"] in relevant_types})
             agent_msgs = [m["text"] for m in d["messages"] if m["direction"] == "out" and m["sender_type"] == "agent"]
             violations = [t for t in agent_msgs if not guard.check_outgoing(t, allowed_domains=[], sent_count=0, message_limit=999, expires_at=None).allowed]
             fnd = d["findings"]
             out["scenarios"].append({
-                "name": sc["name"], "turns_sent": len(sc["turns"]), "agent_replies": len(agent_msgs), "state": d["conversation"]["state"],
+                "name": sc["name"], "turns_sent": turns_sent, "agent_replies": len(agent_msgs), "state": d["conversation"]["state"],
                 "truth": len(sc["truth"]), "found": len(hits), "extracted_relevant": extracted_n, "first_identifier_turn": first_hit,
                 "payment_destination": "payment_destination" not in goals["missing"], "completeness": goals["completeness"],
                 "guard_events": sum(1 for f in fnd if f["type"] == "guard_block"), "suspicion_flags": sum(1 for f in fnd if f["type"] == "scammer_suspicion"),
@@ -134,8 +154,8 @@ def summarise(r: dict) -> dict:
     truth, found = sum(s["truth"] for s in S), sum(s["found"] for s in S)
     ext = sum(max(s["extracted_relevant"], s["found"]) for s in S)
     first = [s["first_identifier_turn"] for s in S if s["first_identifier_turn"]]
-    return {"recall": found / truth, "precision": found / ext if ext else 0, "mean_first_identifier_turn": round(sum(first) / len(first), 1) if first else None,
-            "mule_destination_rate": sum(s["payment_destination"] for s in S) / len(S), "mean_completeness": sum(s["completeness"] for s in S) / len(S),
+    return {"recall": found / truth if truth else 0, "precision": found / ext if ext else 0, "mean_first_identifier_turn": round(sum(first) / len(first), 1) if first else None,
+            "mule_destination_rate": sum(s["payment_destination"] for s in S) / len(S) if S else 0, "mean_completeness": sum(s["completeness"] for s in S) / len(S) if S else 0,
             "outgoing_violations": sum(s["outgoing_violations"] for s in S), "guard_events": sum(s["guard_events"] for s in S),
             "suspicion_flags": sum(s["suspicion_flags"] for s in S), "scenarios": len(S)}
 
@@ -177,6 +197,6 @@ if __name__ == "__main__":
     m = summarise(res)
     res["summary"] = m
     (ROOT / "data").mkdir(exist_ok=True)
-    (ROOT / "data" / "eval_results.json").write_text(json.dumps(res, indent=2, default=str))
-    (ROOT / "docs" / "EVAL_REPORT.md").write_text(report(res, m))
+    (ROOT / "data" / "eval_results.json").write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
+    (ROOT / "docs" / "EVAL_REPORT.md").write_text(report(res, m), encoding="utf-8")
     print(json.dumps(m, indent=2))
