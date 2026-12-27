@@ -147,10 +147,10 @@ uv run playwright install chromium   # only needed for the website agent and PDF
 
 Run the API and the UI in two terminals:
 ```bash
-cd backend && uv run litestar --app app.main:app run --port 8000
+cd server && uv run litestar --app app.main:app run --port 8000
 ```
 ```bash
-cd frontend && npm install && npm run dev      # http://localhost:5173
+cd client && npm install && npm run dev      # http://localhost:5173
 ```
 
 Optional synthetic data (use a fresh database):
@@ -200,7 +200,7 @@ flowchart TB
     WEB[Playwright website agent]
     SIM[Chat simulator]
   end
-  subgraph Backend["Backend: Litestar + SQLAlchemy (async)"]
+  subgraph Server["Server: Litestar + SQLAlchemy (async)"]
     CON[Connectors<br/>common interface]
     SVC[Pipeline service<br/>extract, correlate, reply, guard, send]
     GRD[Policy Guard]
@@ -216,11 +216,11 @@ flowchart TB
   SVC --> DB
   SVC --> AUD --> DB
   REP --> DB
-  UI <-->|REST + WebSocket| Backend
+  UI <-->|REST + WebSocket| Server
 ```
 
 ```
-backend/app/
+server/app/
   main.py          API routes, WebSocket, start-up
   service.py       message pipeline, correlation, approvals, recovery
   guard.py         Policy Guard rules
@@ -236,7 +236,7 @@ backend/app/
   observe.py       optional Langfuse tracing
   orchestration.py optional Temporal workflows
   connectors/      telegram, messenger, webchat (common interface)
-frontend/src/      React pages (Overview, Cases, Approvals, Conversations,
+client/src/        React pages (Overview, Cases, Approvals, Conversations,
                    Profiles, Leads, Graph, Reports, Audit, Safety Lab, Simulator)
 testsites/         two differently built shops and a CAPTCHA page for the website agent
 scripts/           seed_demo.py (synthetic data), audit_run.py (end-to-end audit)
@@ -261,9 +261,9 @@ Use dummy data only when running the audit with a free-tier Gemini key.
 ## 11. Deployment and production options
 **Docker (Postgres):** fill `.env`, then `docker compose up`. The API image is built from the `Dockerfile`.
 
-**Hosted backend (Railway):** build from the `Dockerfile` with a Postgres service and a volume at `/app/data`. Set the keys from `.env.example` plus `DATABASE_URL`, `PORT=8000`, `PUBLIC_BASE_URL`, `TELEGRAM_MODE=webhook`, a random `JWT_SECRET`, `DEMO_MODE=false` and `DEMO_PASSWORD`.
-Point a local UI at it with `cd frontend && VITE_API_TARGET=https://<your-app> npm run dev`.
-Do not run a local backend with the same bot token in polling mode; it removes the hosted webhook.
+**Hosted server (Railway):** build from the `Dockerfile` with a Postgres service and a volume at `/app/data`. Set the keys from `.env.example` plus `DATABASE_URL`, `PORT=8000`, `PUBLIC_BASE_URL`, `TELEGRAM_MODE=webhook`, a random `JWT_SECRET`, `DEMO_MODE=false` and `DEMO_PASSWORD`.
+Point a local UI at it with `cd client && VITE_API_TARGET=https://<your-app> npm run dev`.
+Do not run a local server with the same bot token in polling mode; it removes the hosted webhook.
 
 **Optional, off by default** (see [`docs/PRODUCTION.md`](docs/PRODUCTION.md)):
 - **Temporal**: retried processing workflows and a durable approval-expiry timer. Falls back to inline processing if unreachable.

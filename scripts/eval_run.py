@@ -6,7 +6,7 @@ import asyncio, json, os, re, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "backend")]
+sys.path[:0] = [str(ROOT / "server")]
 if "--mock" in sys.argv:
     os.environ["LLM_MODE"] = "mock"
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{tempfile.mkdtemp()}/eval.db"  # scratch database; the real one is never touched

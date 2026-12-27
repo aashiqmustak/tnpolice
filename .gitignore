@@ -12,7 +12,7 @@ wheels/
 .env
 data/
 node_modules/
-frontend/dist/
+client/dist/
 .DS_Store
 
 # local tooling and private documents

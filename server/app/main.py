@@ -952,7 +952,7 @@ async def lifespan(app: Litestar):
             t.cancel()
 
 
-dashboard = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+dashboard = Path(__file__).resolve().parents[2] / "client" / "dist"
 ui_routes = [create_static_files_router(path="/dashboard", directories=[dashboard], html_mode=True)] if dashboard.is_dir() else []
 
 app = Litestar(

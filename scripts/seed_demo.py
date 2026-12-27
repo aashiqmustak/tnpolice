@@ -1,5 +1,5 @@
 """Load a SYNTHETIC demo dataset through the public API (dummy data only; clearly fictional).
-Usage: uv run python scripts/seed_demo.py   (backend must be running on :8000)"""
+Usage: uv run python scripts/seed_demo.py   (server must be running on :8000)"""
 import os
 import time
 
@@ -15,7 +15,7 @@ def login(u):
 
 io, sup = login("io"), login("supervisor")
 if c.get("/cases", headers=io).json():
-    raise SystemExit("Cases already exist; delete data/sentinel.db and restart the backend for a clean demo dataset.")
+    raise SystemExit("Cases already exist; delete data/sentinel.db and restart the server for a clean demo dataset.")
 acct = {a["platform"]: a for a in c.get("/accounts", headers=io).json()}["webchat"]
 
 CASES = [

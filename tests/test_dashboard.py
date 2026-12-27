@@ -6,7 +6,7 @@ import pytest
 from test_pipeline import client
 
 
-@pytest.mark.skipif(not Path("frontend/dist/index.html").exists(), reason="requires npm run build")
+@pytest.mark.skipif(not Path("client/dist/index.html").exists(), reason="requires npm run build")
 async def test_dashboard(client):
     page = await client.get("/dashboard/")
     assert page.status_code == 200 and "SIDAZ Sentinel" in page.text
