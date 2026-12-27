@@ -1,0 +1,11 @@
+.env
+.venv
+data/
+frontend/node_modules/
+frontend/dist/
+frontend/.env*
+docs/
+tests/
+.openidea/
+*.docx
+__pycache__/

@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contact the seller – StyleBazaar</title>
+<style>body{font-family:Georgia,serif;margin:0;background:#fffaf5}nav{background:#4a148c;padding:12px 24px}nav a{color:#fff;margin-right:20px;text-decoration:none}
+.wrap{max-width:640px;margin:24px auto;padding:0 16px}label{display:block;margin:10px 0 4px}input,textarea{width:100%;padding:8px;box-sizing:border-box}button{margin-top:12px;background:#4a148c;color:#fff;border:0;padding:10px 18px}
+#inbox{margin-top:24px;border-top:2px solid #4a148c;padding-top:8px}.reply{background:#f3e5f5;padding:8px;margin:6px 0;border-radius:4px}</style></head><body>
+<nav><a href="/shops/b/">Home</a><a href="/shops/b/contact.html">Contact the seller</a></nav>
+<div class="wrap"><h1>Enquiry form</h1>
+<form id="enq"><label for="nm">Your name</label><input id="nm" name="name" value="Priya">
+<label for="em">Your email</label><input id="em" name="email" type="email" value="priya.customer@example.com">
+<label for="msg">Your enquiry</label><textarea id="msg" name="message" rows="4"></textarea>
+<button type="submit">Submit enquiry</button></form>
+<div id="inbox" aria-live="polite"><h2>Seller replies</h2><div id="replies"></div></div></div>
+<script>
+const SID=localStorage.sidb||(localStorage.sidb='b'+Math.random().toString(36).slice(2,8));let last=0;
+document.getElementById('enq').onsubmit=async e=>{e.preventDefault();const t=document.getElementById('msg').value;if(!t.trim())return;
+await fetch('/shops/b/api/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid:SID,text:t,from:'buyer'})});document.getElementById('msg').value='';
+const d=document.createElement('div');d.textContent='Your enquiry was sent: '+t;document.getElementById('replies').appendChild(d)};
+setInterval(async()=>{const r=await(await fetch(`/shops/b/api/messages?sid=${SID}&after=${last}`)).json();r.forEach(m=>{last=m.id;if(m.from==='seller'){const d=document.createElement('div');d.className='reply';d.textContent='Seller reply: '+m.text;document.getElementById('replies').appendChild(d)}})},1000);
+</script></body></html>
