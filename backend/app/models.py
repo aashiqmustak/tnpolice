@@ -62,6 +62,7 @@ class Approval(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     case_id: Mapped[int] = mapped_column(ForeignKey("cases.id"))
     account_id: Mapped[int] = mapped_column(ForeignKey("platform_accounts.id"))
+    test_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     objective: Mapped[str] = mapped_column(Text)
     persona: Mapped[str] = mapped_column(Text, default="")
     allowed_domains: Mapped[list] = mapped_column(JSON, default=list)
@@ -84,6 +85,7 @@ class Conversation(Base):
     # Pending Approval | Active | Paused | Completed | Failed
     state: Mapped[str] = mapped_column(String(24), default="Pending Approval")
     state_reason: Mapped[str] = mapped_column(String(256), default="")
+    delivery_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     taken_over: Mapped[bool] = mapped_column(Boolean, default=False)
     last_processed_msg_id: Mapped[int] = mapped_column(Integer, default=0)
     failure_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -96,7 +98,7 @@ class Message(Base):
     __tablename__ = "messages"
     id: Mapped[int] = mapped_column(primary_key=True)
     conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id"), index=True)
-    external_msg_id: Mapped[str] = mapped_column(String(128), default="")
+    external_msg_id: Mapped[str] = mapped_column(Text, default="")
     direction: Mapped[str] = mapped_column(String(8))  # in | out
     sender_type: Mapped[str] = mapped_column(String(16))  # suspect | agent | investigator
     text: Mapped[str] = mapped_column(Text)
@@ -232,6 +234,16 @@ Session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        conv_cols = await conn.run_sync(lambda c: {x["name"] for x in inspect(c).get_columns("conversations")})
+        if "delivery_test" not in conv_cols:
+            await conn.execute(text("ALTER TABLE conversations ADD COLUMN delivery_test BOOLEAN NOT NULL DEFAULT FALSE"))
+        approval_cols = await conn.run_sync(lambda c: {x["name"] for x in inspect(c).get_columns("approvals")})
+        if "test_message_id" not in approval_cols:
+            await conn.execute(text("ALTER TABLE approvals ADD COLUMN test_message_id INTEGER"))
+        if conn.dialect.name == "postgresql":
+            types = await conn.run_sync(lambda c: {x["name"]: x["type"] for x in inspect(c).get_columns("messages")})
+            if getattr(types["external_msg_id"], "length", None):
+                await conn.execute(text("ALTER TABLE messages ALTER COLUMN external_msg_id TYPE TEXT"))
         cols = await conn.run_sync(lambda c: {x["name"] for x in inspect(c).get_columns("cases")})
         if "subject_url" not in cols:  # lightweight migration for databases created before this column existed
             await conn.execute(text("ALTER TABLE cases ADD COLUMN subject_url VARCHAR(512) DEFAULT ''"))

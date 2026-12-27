@@ -21,7 +21,7 @@ const NAV = [
 const ROLE = { io: 'Investigating Officer', supervisor: 'Supervisor', auditor: 'Auditor', admin: 'Administrator' }
 
 function Login() {
-  const [u, setU] = useState('io'); const [p, setP] = useState('sentinel123'); const [err, setErr] = useState(''); const nav = useNavigate()
+  const [u, setU] = useState('io'); const [p, setP] = useState(import.meta.env.DEV ? 'sentinel123' : ''); const [err, setErr] = useState(''); const nav = useNavigate()
   const submit = async e => {
     e.preventDefault()
     try { const r = await api('/auth/login', { method: 'POST', body: { username: u, password: p } }); setSession(r.token, r.user); nav('/') } catch (x) { setErr(x.message) }
@@ -39,9 +39,9 @@ function Login() {
           <Field label="User ID"><input className={inputCls} value={u} onChange={e => setU(e.target.value)} autoFocus /></Field>
           <Field label="Password"><input type="password" className={inputCls} value={p} onChange={e => setP(e.target.value)} /></Field>
           <Button kind="primary" className="w-full">Sign in</Button>
-          <div className="rounded border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600">
+          {import.meta.env.DEV && <div className="rounded border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600">
             <b>Demo accounts</b> (password <span className="mono">sentinel123</span>): <span className="mono">io</span>, <span className="mono">supervisor</span>, <span className="mono">auditor</span>, <span className="mono">admin</span>
-          </div>
+          </div>}
           <p className="text-center text-[10px] text-slate-400">CONFIDENTIAL – FOR OFFICIAL USE · Authorised users only · All actions are logged</p>
         </form>
       </div>
@@ -91,7 +91,7 @@ function Shell() {
               {label === 'Approvals' && ov?.pending_approvals?.length > 0 && <span className="ml-auto rounded bg-amber-500 px-1.5 text-[10px] font-bold">{ov.pending_approvals.length}</span>}
             </NavLink>
           ))}
-          <a href="/simulator" target="_blank" className="mt-3 flex items-center gap-2.5 rounded border border-dashed border-white/25 px-3 py-2 text-[12px] text-white/70 hover:text-white"><span className="w-4 text-center">☏</span>Open chat simulator ↗</a>
+          <a href={import.meta.env.PROD ? "/dashboard/#/simulator" : "/simulator"} target="_blank" className="mt-3 flex items-center gap-2.5 rounded border border-dashed border-white/25 px-3 py-2 text-[12px] text-white/70 hover:text-white"><span className="w-4 text-center">☏</span>Open chat simulator ↗</a>
         </nav>
         <div className="border-t border-white/10 p-3 text-xs">
           <div className="font-medium">{user?.name}</div>

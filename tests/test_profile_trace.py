@@ -17,7 +17,7 @@ async def test_case_has_website_url_field(client):
 async def test_integration_status_uses_statement_wording(client):
     io = await tok(client, "io")
     by = {a["platform"]: a for a in (await client.get("/accounts", headers=io)).json()}
-    assert by["instagram"]["integration_status"] == "Restricted" and "Not claimed as live" in by["instagram"]["note"]
+    assert by["instagram"]["integration_status"] in {"Pending Approval", "Connected"}
     assert by["messenger"]["integration_status"] in {"Pending Approval", "Connected"}
     assert by["webchat"]["integration_status"] == "Simulator"
 

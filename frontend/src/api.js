@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 
-const BASE = '/api'
+export const BASE = import.meta.env.PROD ? '' : '/api'
 export const getToken = () => localStorage.getItem('token')
 export const getUser = () => { try { return JSON.parse(localStorage.getItem('user')) } catch { return null } }
 export const setSession = (token, user) => { localStorage.setItem('token', token); localStorage.setItem('user', JSON.stringify(user)) }
@@ -12,7 +12,7 @@ export async function api(path, { method = 'GET', body, raw } = {}) {
     headers: { 'Content-Type': 'application/json', ...(getToken() ? { Authorization: 'Bearer ' + getToken() } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   })
-  if (res.status === 401 && !path.startsWith('/auth/login')) { clearSession(); location.href = '/login'; throw new Error('Session expired') }
+  if (res.status === 401 && !path.startsWith('/auth/login')) { clearSession(); location.href = import.meta.env.PROD ? '/dashboard/#/login' : '/login'; throw new Error('Session expired') }
   if (raw) return res
   const text = await res.text()
   let data = null

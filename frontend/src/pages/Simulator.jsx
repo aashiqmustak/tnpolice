@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 
+import { BASE } from '../api.js'
+
 const SCRIPTS = {
   'Investment scam': ['Hello sir, I am Rahul from Pune. We have a crypto trading plan with 40% weekly profit.', 'Minimum deposit is 5000 rupees. Pay to rahul.k@oksbi and send screenshot.', 'My manager can explain, call 98400 12345. Our site is https://fast-profit-trade.xyz/join', 'Sir please send OTP to activate your trading account.'],
   'Fake job (second chat, same UPI)': ['Hi I am Rahul, I am in Chennai. Work from home job, salary 30000 per month.', 'Registration fee 999, pay to rahul.k@oksbi. Join telegram @rahul_hr_jobs', 'Mail your documents to hr.desk@jobs-india.online'],
@@ -15,12 +17,12 @@ export default function Simulator() {
   useEffect(() => {
     last.current = 0; setMsgs([])
     const poll = async () => {
-      try { const r = await (await fetch(`/api/sim/${session}?after=${last.current}`)).json(); if (r.messages?.length) { last.current = r.messages.at(-1).id; setMsgs(m => [...m, ...r.messages]) } } catch {}
+      try { const r = await (await fetch(`${BASE}/sim/${session}?after=${last.current}`)).json(); if (r.messages?.length) { last.current = r.messages.at(-1).id; setMsgs(m => [...m, ...r.messages]) } } catch {}
     }
     poll(); const t = setInterval(poll, 1200); return () => clearInterval(t)
   }, [session])
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs])
-  const post = async t => { await fetch('/api/sim/message', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session, text: t, name }) }) }
+  const post = async t => { await fetch(BASE + '/sim/message', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session, text: t, name }) }) }
   const send = async e => { e.preventDefault(); if (!text.trim()) return; const t = text; setText(''); await post(t) }
   const play = async lines => { for (const l of lines) { await post(l); await new Promise(r => setTimeout(r, 5500)) } }
   const fresh = () => setSession('sim-' + Math.random().toString(36).slice(2, 8))

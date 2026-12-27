@@ -96,7 +96,8 @@ The model never decides what is allowed. These rules run in code on every reply,
 | WhatsApp | Cloud API test number; same signed webhook, replies via the Graph `messages` edge. Code complete, live round trip pending |
 | E-commerce websites | A Playwright browser that reads page roles and labels instead of fixed selectors, with an LLM choosing elements and a heuristic fallback. Saves a screenshot, the HTML and a hash as evidence |
 | Web chat simulator | Built-in test channel, always labelled **Simulator** |
-| Instagram, X | Connector designs only; shown as **Restricted** |
+| Instagram Direct | Signed Meta webhook and Page-token replies, limited to the configured professional account |
+| X | Connector designs only; shown as **Restricted** |
 
 A channel shows **Connected** only after a real message has gone in *and* a reply has gone out.
 
@@ -119,7 +120,8 @@ A channel shows **Connected** only after a real message has gone in *and* a repl
 | Facebook Messenger | Code complete; **live round trip not yet demonstrated** (Meta approval and test roles pending) |
 | E-commerce agent on two differently built test shops, CAPTCHA stop | Working on our own test shops |
 | WhatsApp | Code complete; live round trip pending Meta test credentials |
-| Instagram, X | Design only |
+| Instagram Direct | **Live tester round trip verified** through the signed webhook and a supervisor-approved automated acknowledgement. Public access and live language-model replies remain unverified. |
+| X | Design only |
 | Extraction, privacy shield, quote check | Working |
 | Policy Guard (including Tamil and Tanglish) | Working, unit-tested and live-tested |
 | Correlation (exact and weak), graph, mule-cluster highlight | Working |
@@ -269,7 +271,7 @@ Do not run a local backend with the same bot token in polling mode; it removes t
 - **Start-up recovery** always runs: it ends expired approvals and answers any message stranded by a restart.
 
 ## 12. Known limitations
-- Only Telegram has been demonstrated live. Messenger and WhatsApp are coded and signature-tested but await live test credentials; Instagram and X are designs.
+- Telegram and Instagram have completed live round trips. Instagram used an authorized tester and a fixed reply. Messenger and WhatsApp still await live verification; X remains a design.
 - A new chatter joins the newest live approval on a channel, so one bot cannot separate two simultaneous approved cases.
 - Agents are a coordinated pipeline on plain Gemini calls, not an agent framework such as Agno.
 - Attachments store only the platform reference; files are not downloaded or hashed.
@@ -287,3 +289,16 @@ Use dummy data and consenting test accounts for the hackathon demonstration. Rea
 
 ---
 Team SIDAZ · Sri Manakula Vinayagar Engineering College
+
+### Instagram Direct with Facebook Login
+
+Link the professional account to the Page represented by `META_PAGE_TOKEN`. Set
+`INSTAGRAM_ACCOUNT_ID` to the professional account ID, distinct from the Page ID.
+Use the same app secret and verification token as Messenger. Configure the Instagram
+callback at `<PUBLIC_BASE_URL>/webhooks/meta` and subscribe to messages.
+Verify Page access and the instagram_basic and instagram_manage_messages permissions.
+Register the tester as a Meta developer using the Facebook profile linked to the sending Instagram account.
+Accept the tester invitation under [Developer Settings → Requests](https://developers.facebook.com/settings/developer/requests/).
+If the administrator sees a pending invitation but the registered tester sees none, verify the Facebook ID before reissuing the pending invitation.
+Follow the [isolated delivery check](docs/INSTAGRAM_APP_REVIEW.md#isolated-delivery-check-for-operators).
+The dashboard requires both directions before it reports Connected.

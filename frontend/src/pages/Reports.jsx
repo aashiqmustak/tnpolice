@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { api, fmtTime, getToken, useData } from '../api.js'
+import { BASE, api, fmtTime, getToken, useData } from '../api.js'
 import { Badge, Button, Card, Empty, ErrorNote, PageHeader, Spinner, cx, inputCls } from '../components/ui.jsx'
 
 async function download(ex) {
@@ -11,7 +11,7 @@ async function download(ex) {
 export function ExportPanel({ caseId }) {
   const { data: list, reload } = useData(`/cases/${caseId}/exports`, [caseId])
   const [busy, setBusy] = useState(''); const [err, setErr] = useState(''); const [ver, setVer] = useState({})
-  const make = async fmt => { setBusy(fmt); setErr(''); try { const ex = await api(`/cases/${caseId}/export?format=${fmt}`, { method: 'POST' }); reload(); if (fmt === 'html') window.open(`/api/cases/${caseId}/report-preview?token=${getToken()}`, '_blank') } catch (e) { setErr(e.message) } finally { setBusy('') } }
+  const make = async fmt => { setBusy(fmt); setErr(''); try { const ex = await api(`/cases/${caseId}/export?format=${fmt}`, { method: 'POST' }); reload(); if (fmt === 'html') window.open(`${BASE}/cases/${caseId}/report-preview?token=${getToken()}`, '_blank') } catch (e) { setErr(e.message) } finally { setBusy('') } }
   const verify = async ex => { const r = await api(`/exports/${ex.id}/verify`); setVer(v => ({ ...v, [ex.id]: r })) }
   return (
     <div className="grid gap-4 xl:grid-cols-3">

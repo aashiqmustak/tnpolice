@@ -5,6 +5,8 @@ import asyncio
 import hmac
 import json
 import logging
+from pathlib import Path
+from litestar.static_files import create_static_files_router
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -34,7 +36,7 @@ def s_case(c: Case) -> dict:
 
 
 def s_approval(a: Approval) -> dict:
-    return {"id": a.id, "case_id": a.case_id, "account_id": a.account_id, "objective": a.objective, "persona": a.persona, "allowed_domains": a.allowed_domains,
+    return {"id": a.id, "case_id": a.case_id, "account_id": a.account_id, "test_message_id": a.test_message_id, "objective": a.objective, "persona": a.persona, "allowed_domains": a.allowed_domains,
             "message_limit": a.message_limit, "expires_at": iso(a.expires_at), "status": a.status, "requested_by": a.requested_by, "approved_by": a.approved_by, "created_at": iso(a.created_at)}
 
 
@@ -51,7 +53,7 @@ def s_account(a: PlatformAccount) -> dict:
 
 def s_conv(c: Conversation, acct: PlatformAccount | None = None, extra: dict | None = None) -> dict:
     d = {"id": c.id, "case_id": c.case_id, "approval_id": c.approval_id, "platform_account_id": c.platform_account_id, "platform": acct.platform if acct else None,
-         "external_id": c.external_id, "display_name": c.display_name, "state": c.state, "state_reason": c.state_reason, "taken_over": c.taken_over,
+         "delivery_test": c.delivery_test, "external_id": c.external_id, "display_name": c.display_name, "state": c.state, "state_reason": c.state_reason, "taken_over": c.taken_over,
          "suggested_fraud_type": c.suggested_fraud_type, "created_at": iso(c.created_at)}
     return d | (extra or {})
 
@@ -199,6 +201,27 @@ async def request_approval(case_id: int, data: dict, request: Request) -> dict:
         a = Approval(case_id=case_id, account_id=acct.id, objective=str(data.get("objective", "Identify payment identifiers, contact details and the scheme used.")),
                      persona=str(data.get("persona", "")), allowed_domains=[d.strip().lower() for d in data.get("allowed_domains", []) if str(d).strip()],
                      message_limit=int(data.get("message_limit", 40)), expires_at=datetime.now(timezone.utc) + timedelta(hours=hours), requested_by=u["uid"])
+        if data.get("test_message_id") is not None:
+            msg = await s.get(Message, int(data["test_message_id"]))
+            conv = await s.get(Conversation, msg.conversation_id) if msg else None
+            if (acct.platform != "instagram" or not conv or conv.platform_account_id != acct.id
+                    or not conv.delivery_test or conv.state != "Pending Approval" or not service.is_delivery_test(msg)):
+                raise ClientException("Expected a pending Instagram delivery test")
+            existing = await s.scalar(select(Approval.id).where(
+                Approval.test_message_id == msg.id, Approval.status.in_(["Requested", "Approved"]),
+                Approval.expires_at > datetime.now(timezone.utc)))
+            if existing:
+                raise ClientException(f"Delivery test approval #{existing} already exists")
+            a.test_message_id = msg.id
+            if service.AI_TEST.fullmatch(msg.text):
+                a.objective = f"Instagram AI test for message {msg.id}. Two live AI replies about a fictional weekend workshop."
+                a.message_limit = 2
+                a.allowed_domains = []
+                a.persona = "Workshop demo assistant"
+            else:
+                a.objective = f"Instagram delivery test for inbound message {msg.id}. Send one automatic acknowledgement."
+                a.message_limit = 1
+            a.expires_at = min(a.expires_at, datetime.now(timezone.utc) + timedelta(minutes=15))
         s.add(a)
         await s.flush()
         await audit.log(s, u["sub"], "approval.requested", f"approval:{a.id}", {"case": case_id, "account": acct.id, "limit": a.message_limit, "expires": iso(a.expires_at)})
@@ -223,6 +246,9 @@ async def decide_approval(approval_id: int, data: dict, request: Request) -> dic
         if a.requested_by == u["uid"] and u["role"] != "admin":
             raise PermissionDeniedException("Approval must come from someone other than the requester")
         decision = data.get("decision")
+        if a.test_message_id is not None and decision == "approve":
+            if a.status != "Requested" or aware(a.expires_at) <= datetime.now(timezone.utc):
+                raise ClientException("Delivery test approval is no longer pending or has expired")
         if decision not in {"approve", "reject", "revoke"}:
             raise ClientException("decision must be approve, reject or revoke")
         a.status = {"approve": "Approved", "reject": "Rejected", "revoke": "Revoked"}[decision]
@@ -359,6 +385,8 @@ async def _control(conv_id: int, request: Request, action: str, body: dict | Non
         c = await s.get(Conversation, conv_id)
         if not c:
             raise NotFoundException("Conversation not found")
+        if c.delivery_test:
+            raise ClientException("Instagram tests only support approved automatic replies")
         who = u["sub"]
         if action == "pause":
             await service.set_state(s, c, "Paused", "Paused by investigator", who)
@@ -768,13 +796,24 @@ async def meta_verify(request: Request) -> Response:
 
 @post("/webhooks/meta", status_code=HTTP_200_OK)
 async def meta_webhook(request: Request) -> dict:
-    """One signed Meta webhook for Messenger and WhatsApp; routed by the payload's `object`."""
+    """One signed Meta webhook for Messenger, Instagram and WhatsApp, routed by the payload's `object`."""
     raw = await request.body()
     if not verify_signature(raw, request.headers.get("x-hub-signature-256", "")):
         raise PermissionDeniedException("Bad signature")
     payload = json.loads(raw)
-    conn = CONNECTORS["whatsapp"] if payload.get("object") == "whatsapp_business_account" else CONNECTORS["messenger"]
-    asyncio.create_task(service.ingest(conn, conn.receive(payload)))
+    platform = {"whatsapp_business_account": "whatsapp", "page": "messenger",
+                "instagram": "instagram"}.get(payload.get("object"))
+    if not platform:
+        return {"ok": True}
+    conn = CONNECTORS[platform]
+    messages = conn.receive(payload)
+    if platform == "instagram":
+        # Acknowledge only after the database commits. Slow replies run separately.
+        log.warning("Instagram webhook entries=%d accepted=%d configured=%s",
+                    len(payload.get("entry") or []), len(messages), conn.configured)
+        await service.ingest(conn, messages)
+    else:
+        asyncio.create_task(service.ingest(conn, messages))
     return {"ok": True}
 
 
@@ -880,14 +919,18 @@ async def live(socket: WebSocket) -> None:
 # ---------------- app ----------------
 @asynccontextmanager
 async def lifespan(app: Litestar):
-    from .seed import seed
+    from .seed import ACCOUNTS, seed
     await init_db()
     await seed()
-    async with Session() as s:  # existing databases: WhatsApp moves from "Design only" to a real (Pending) connector
-        wa = (await s.execute(select(PlatformAccount).where(PlatformAccount.platform == "whatsapp", PlatformAccount.status == "Design only"))).scalar_one_or_none()
-        if wa:
-            wa.status, wa.label, wa.status_note = "Pending", "WhatsApp Business (Cloud API test number)", "Live integration 3. Needs Meta WhatsApp test credentials."
-            await s.commit()
+    async with Session() as s:
+        for platform, label, status, note in ACCOUNTS:
+            if platform not in {"whatsapp", "instagram"}:
+                continue
+            account = await s.scalar(select(PlatformAccount).where(
+                PlatformAccount.platform == platform, PlatformAccount.status == "Design only"))
+            if account:
+                account.status, account.label, account.status_note = status, label, note
+        await s.commit()
     tasks = []
     if orchestration.active():
         tasks.append(asyncio.create_task(orchestration.run_worker()))
@@ -909,12 +952,15 @@ async def lifespan(app: Litestar):
             t.cancel()
 
 
+dashboard = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+ui_routes = [create_static_files_router(path="/dashboard", directories=[dashboard], html_mode=True)] if dashboard.is_dir() else []
+
 app = Litestar(
     route_handlers=[login, me, health, overview, list_cases, create_case, get_case, request_approval, list_approvals, decide_approval, list_accounts, connect_account,
                     list_conversations, get_conversation, conv_profile, list_profiles, conv_goals, conv_trace, conv_pause, conv_resume, conv_stop, conv_takeover, conv_release, conv_send, list_indicators, indicator_source,
                     patch_indicator, list_links, link_decision, case_graph, list_findings, ack_finding, list_audit, verify_audit, demo_tamper, demo_repair, export_case,
                     list_exports, download_export, verify_export, action_pack, report_preview, safety_scenarios, safety_run, tg_webhook, meta_verify, meta_webhook, meta_verify_legacy, meta_webhook_legacy,
-                    sim_message, sim_poll, web_engagement, live, *shops.HANDLERS],
+                    sim_message, sim_poll, web_engagement, live, *shops.HANDLERS, *ui_routes],
     lifespan=[lifespan],
     cors_config=CORSConfig(allow_origins=settings.cors_origins, allow_headers=["*"], allow_methods=["*"], expose_headers=["X-SHA256", "X-Hash-Verified", "Content-Disposition"]),
     debug=False,

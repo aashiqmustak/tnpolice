@@ -5,6 +5,7 @@ import asyncio
 import difflib
 import hashlib
 import json
+import logging
 import re
 from datetime import datetime, timezone
 
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import audit, engage, extract, goals, guard, llm, observe, orchestration
 from .config import settings
 from .connectors.base import Connector, InMsg
+from .connectors.instagram import InstagramConnector
 from .connectors.messenger import MessengerConnector
 from .connectors.telegram import TelegramConnector
 from .connectors.whatsapp import WhatsAppConnector
@@ -22,8 +24,8 @@ from .webagent import WebShopConnector
 from .enrich import enrich
 from .models import (AgentEvent, Attachment, AgentNote, Approval, Case, Conversation, Finding, Indicator, Link, Message, PlatformAccount, Session)
 
-CONNECTORS: dict[str, Connector] = {"telegram": TelegramConnector(), "messenger": MessengerConnector(), "whatsapp": WhatsAppConnector(), "webchat": WebChatConnector(), "web": WebShopConnector()}
-REAL_PLATFORMS = {"telegram", "messenger", "whatsapp", "web"}  # only these can become "Connected"
+CONNECTORS: dict[str, Connector] = {"instagram": InstagramConnector(), "telegram": TelegramConnector(), "messenger": MessengerConnector(), "whatsapp": WhatsAppConnector(), "webchat": WebChatConnector(), "web": WebShopConnector()}
+REAL_PLATFORMS = {"instagram", "telegram", "messenger", "whatsapp", "web"}  # only these can become "Connected"
 
 
 def aware(dt: datetime | None) -> datetime | None:
@@ -73,7 +75,7 @@ async def set_state(s: AsyncSession, conv: Conversation, state: str, reason: str
 
 
 async def active_approval(s: AsyncSession, account_id: int) -> Approval | None:
-    q = select(Approval).where(Approval.account_id == account_id, Approval.status == "Approved").order_by(Approval.id.desc())
+    q = select(Approval).where(Approval.account_id == account_id, Approval.status == "Approved", Approval.test_message_id.is_(None)).order_by(Approval.id.desc())
     for a in (await s.execute(q)).scalars():
         if aware(a.expires_at) > datetime.now(timezone.utc):
             return a
@@ -88,6 +90,23 @@ async def event(s: AsyncSession, conv_id: int, agent: str, action: str, detail: 
     s.add(AgentEvent(conversation_id=conv_id, message_id=message_id, agent=agent, action=action[:256], detail=detail or {}, handoff_to=handoff_to))
 
 
+DELIVERY_TEST = re.compile(r"SIDAZ delivery test [A-Z0-9]{8}")
+
+
+AI_TEST = re.compile(r"SIDAZ AI test ([A-Z0-9]{8}): (.{1,500})", re.DOTALL)
+
+
+def is_delivery_test(message: Message) -> bool:
+    return message.direction == "in" and bool(DELIVERY_TEST.fullmatch(message.text) or AI_TEST.fullmatch(message.text))
+
+
+async def _process_instagram(conv_id: int) -> None:
+    try:
+        await process(conv_id)
+    except Exception as exc:
+        logging.getLogger("sentinel").error("Instagram processing failed: %s", type(exc).__name__)
+
+
 # ---------- ingest ----------
 async def ingest(connector: Connector, inmsgs: list[InMsg]) -> None:
     for im in inmsgs:
@@ -95,15 +114,31 @@ async def ingest(connector: Connector, inmsgs: list[InMsg]) -> None:
             async with Session() as s:
                 acct = (await s.execute(select(PlatformAccount).where(PlatformAccount.platform == connector.platform))).scalars().first()
                 if not acct:
+                    if connector.platform == "instagram":
+                        raise RuntimeError("Instagram account row missing")
                     continue
-                conv = (await s.execute(select(Conversation).where(Conversation.platform_account_id == acct.id, Conversation.external_id == im.external_conv_id))).scalars().first()
-                if conv and im.external_msg_id:
-                    dup = (await s.execute(select(Message.id).where(Message.conversation_id == conv.id, Message.external_msg_id == im.external_msg_id, Message.direction == "in"))).first()
-                    if dup:
+                thread = select(Conversation).where(Conversation.platform_account_id == acct.id,
+                                                    Conversation.external_id == im.external_conv_id)
+                if im.external_msg_id:
+                    duplicate = await s.scalar(thread.join(Message).where(
+                        Message.external_msg_id == im.external_msg_id, Message.direction == "in"))
+                    if duplicate:
                         continue
+                # Keep delivery checks out of real cases, including later DMs from this sender.
+                ai_test = AI_TEST.fullmatch(im.text) if connector.platform == "instagram" else None
+                test = bool(ai_test) or (connector.platform == "instagram" and bool(DELIVERY_TEST.fullmatch(im.text)))
+                if ai_test:
+                    # Match both the authenticated sender and the explicit test marker on every turn.
+                    conv = await s.scalar(thread.join(Message).where(
+                        Conversation.delivery_test.is_(True), Message.direction == "in",
+                        Message.text.startswith(f"SIDAZ AI test {ai_test[1]}: ")).order_by(Conversation.id.desc()))
+                elif test:
+                    conv = None
+                else:
+                    conv = await s.scalar(thread.where(Conversation.delivery_test.is_(False)).order_by(Conversation.id.desc()))
                 if not conv:
-                    appr = await active_approval(s, acct.id)
-                    conv = Conversation(platform_account_id=acct.id, external_id=im.external_conv_id, display_name=im.display_name,
+                    appr = None if test else await active_approval(s, acct.id)
+                    conv = Conversation(platform_account_id=acct.id, delivery_test=test, external_id=im.external_conv_id, display_name=im.display_name,
                                         case_id=appr.case_id if appr else None, approval_id=appr.id if appr else None,
                                         state="Active" if appr else "Pending Approval",
                                         state_reason="" if appr else "Waiting for a supervisor-approved scope")
@@ -111,7 +146,7 @@ async def ingest(connector: Connector, inmsgs: list[InMsg]) -> None:
                     await s.flush()
                     await audit.log(s, "system", "conversation.created", f"conversation:{conv.id}", {"platform": acct.platform, "state": conv.state})
                 ts = datetime.now(timezone.utc)
-                m = Message(conversation_id=conv.id, external_msg_id=im.external_msg_id, direction="in", sender_type="suspect", text=im.text,
+                m = Message(conversation_id=conv.id, external_msg_id=im.external_msg_id, direction="in", sender_type="tester" if test else "suspect", text=im.text,
                             raw_json=im.raw, sent_at=ts, delivery_status="received", sha256=msg_hash(conv.id, "in", im.text, ts.isoformat(), im.external_msg_id))
                 s.add(m)
                 if connector.platform in REAL_PLATFORMS and not acct.verified_inbound:
@@ -124,7 +159,13 @@ async def ingest(connector: Connector, inmsgs: list[InMsg]) -> None:
                 await s.commit()
                 await bus.publish({"type": "message", "conversation_id": conv.id, "message_id": m.id, "direction": "in"})
                 conv_id = conv.id
-        await process(conv_id)
+        if connector.platform == "instagram":
+            if is_delivery_test(m):
+                logging.getLogger("sentinel").warning("Instagram delivery test stored message_id=%d", m.id)
+            if conv.state == "Active":
+                asyncio.create_task(_process_instagram(conv_id))
+        else:
+            await process(conv_id)
 
 
 async def refresh_account_status(s: AsyncSession, acct: PlatformAccount) -> None:
@@ -159,8 +200,22 @@ async def _process(conversation_id: int) -> None:
         unproc = (await s.execute(select(Message).where(Message.conversation_id == conv.id, Message.direction == "in", Message.id > conv.last_processed_msg_id).order_by(Message.id))).scalars().all()
         if not unproc:
             return
-        for m in unproc:
-            await analyse_inbound(s, conv, m)
+        approval = await s.get(Approval, conv.approval_id) if conv.approval_id else None
+        if approval and approval.test_message_id is not None:
+            origin = await s.get(Message, approval.test_message_id)
+            if (not origin or origin.conversation_id != conv.id or approval.status != "Approved"
+                    or conv.taken_over or not conv.delivery_test or not is_delivery_test(origin)
+                    or aware(approval.expires_at) <= datetime.now(timezone.utc)):
+                return
+            marker = AI_TEST.fullmatch(origin.text)
+            if marker:
+                if not all((match := AI_TEST.fullmatch(m.text)) and match[1] == marker[1] for m in unproc):
+                    return
+            elif len(unproc) != 1 or unproc[0].id != origin.id:
+                return
+        if not approval or approval.test_message_id is None:
+            for m in unproc:
+                await analyse_inbound(s, conv, m)
         conv.last_processed_msg_id = unproc[-1].id
         await s.commit()
         if conv.state != "Active" or conv.taken_over:
@@ -279,11 +334,13 @@ async def reply_to(s: AsyncSession, conv: Conversation, last: Message) -> None:
     if cat != conv.suggested_fraud_type:
         conv.suggested_fraud_type = cat
 
+    ai_test = bool(conv.delivery_test and AI_TEST.fullmatch(last.text))
     # shield everything that goes to the external LLM
     history, preview_lines = [], []
     mapping: dict[str, str] = {}
     for m in msgs[-14:]:
-        sh, mp = extract.shield(_plain(m.text))
+        marker = AI_TEST.fullmatch(m.text) if ai_test and m.direction == "in" else None
+        sh, mp = extract.shield(_plain(marker[2] if marker else m.text))
         mapping.update(mp)
         history.append({"role": "other" if m.direction == "in" else "agent", "text": sh})
     last_shielded, mp = extract.shield(_plain(last.text))
@@ -292,22 +349,43 @@ async def reply_to(s: AsyncSession, conv: Conversation, last: Message) -> None:
     inds = (await s.execute(select(Indicator).where(Indicator.conversation_id == conv.id, Indicator.label == "observed"))).scalars().all()
     known = sorted({f"{i.type} already collected" for i in inds})
     started = datetime.now(timezone.utc)
-    tracker = goals.compute((await s.execute(select(Indicator).where(Indicator.conversation_id == conv.id))).scalars().all())
-    out, mode = await llm.converse(history, known, approval.objective, approval.persona, last_shielded, tracker["next_targets"][:2])
-    kind = engage.detect_suspicion(last.text)
-    if kind:  # the other party suspects a bot or an investigator: deflect, never deny, and tell the investigator
-        out = {"reply": engage.deflection(kind, last.text), "intent": "scammer_suspicion", "next_goal": "stay in character without confirming or denying",
-               "reason": f"The other party appears to suspect the agent ({kind.replace('_', ' ')}); a safe deflection was used instead of a model reply.",
-               "confidence": 0.8, "escalate": False, "claims": out.get("claims") or []}
-        await add_finding(s, conv.id, "scammer_suspicion", f"Other party may suspect an automated or police contact ({kind.replace('_', ' ')}). Agent deflected.", "warn", [last.id])
-        await event(s, conv.id, "Conversation Agent", f"Detected suspicion: {kind}", {"kind": kind}, last.id, "Policy Guard")
+    if ai_test:
+        if not approval.test_message_id or sent_count >= min(approval.message_limit, 2):
+            return
+        try:
+            out = await llm.workshop_reply(history)
+            mode = "live"
+        except Exception as exc:
+            await set_state(s, conv, "Failed", f"Live AI unavailable ({type(exc).__name__}). No fallback sent.")
+            approval.status = "Revoked"
+            return
+        await s.refresh(approval)
+        await s.refresh(conv)
+        if approval.status != "Approved" or conv.state != "Active" or conv.taken_over:
+            return
+    elif approval.test_message_id is not None:
+        if approval.test_message_id != last.id or approval.status != "Approved" or sent_count:
+            return
+        out = {"reply": "SIDAZ received your delivery test. This is an automated reply.",
+               "intent": "delivery test", "confidence": 1.0}
+        mode = "test"
+    else:
+        tracker = goals.compute((await s.execute(select(Indicator).where(Indicator.conversation_id == conv.id))).scalars().all())
+        out, mode = await llm.converse(history, known, approval.objective, approval.persona, last_shielded, tracker["next_targets"][:2])
+        kind = engage.detect_suspicion(last.text)
+        if kind:  # the other party suspects a bot or an investigator: deflect, never deny, and tell the investigator
+            out = {"reply": engage.deflection(kind, last.text), "intent": "scammer_suspicion", "next_goal": "stay in character without confirming or denying",
+                   "reason": f"The other party appears to suspect the agent ({kind.replace('_', ' ')}); a safe deflection was used instead of a model reply.",
+                   "confidence": 0.8, "escalate": False, "claims": out.get("claims") or []}
+            await add_finding(s, conv.id, "scammer_suspicion", f"Other party may suspect an automated or police contact ({kind.replace('_', ' ')}). Agent deflected.", "warn", [last.id])
+            await event(s, conv.id, "Conversation Agent", f"Detected suspicion: {kind}", {"kind": kind}, last.id, "Policy Guard")
     ended = datetime.now(timezone.utc)
 
-    reply = extract.unshield(str(out.get("reply", "")), mapping)
+    reply = out["reply"] if ai_test else extract.unshield(str(out.get("reply", "")), mapping)
     conf = out.get("confidence")
     conf = float(conf) if isinstance(conf, (int, float)) else None
     decision = guard.check_outgoing(
-        reply, allowed_domains=list({*settings.allowed_web_domains, *(approval.allowed_domains or [])}), sent_count=sent_count,
+        reply, allowed_domains=[] if ai_test else list({*settings.allowed_web_domains, *(approval.allowed_domains or [])}), sent_count=sent_count,
         message_limit=approval.message_limit, expires_at=approval.expires_at, confidence=conf, failure_count=conv.failure_count)
 
     note = AgentNote(conversation_id=conv.id, intent=str(out.get("intent", ""))[:128], next_goal=str(out.get("next_goal", ""))[:256],
@@ -356,7 +434,15 @@ async def reply_to(s: AsyncSession, conv: Conversation, last: Message) -> None:
     pause = engage.typing_delay(reply, settings.reply_delay_max)
     if pause:
         await asyncio.sleep(pause)  # human-like typing pause (REPLY_DELAY_SECONDS); off by default
-    await send_out(s, conv, reply, "agent", note)
+    result = await send_out(s, conv, reply, "agent", note)
+    if approval.test_message_id is not None:
+        if result.delivery_status != "sent":
+            await set_state(s, conv, "Failed", "Instagram test delivery failed")
+        elif ai_test and sent_count + 1 < min(approval.message_limit, 2):
+            return
+        else:
+            await set_state(s, conv, "Completed", "Approved Instagram test finished")
+        approval.status = "Revoked"
 
 
 async def send_out(s: AsyncSession, conv: Conversation, text: str, sender: str, note: AgentNote | None = None, actor: str = "agent") -> Message:
@@ -392,7 +478,15 @@ async def send_out(s: AsyncSession, conv: Conversation, text: str, sender: str, 
 async def activate_approval(approval_id: int) -> None:
     async with Session() as s:
         ap = await s.get(Approval, approval_id)
-        pend = (await s.execute(select(Conversation).where(Conversation.platform_account_id == ap.account_id, Conversation.state == "Pending Approval"))).scalars().all()
+        if not ap or ap.status != "Approved" or aware(ap.expires_at) <= datetime.now(timezone.utc):
+            return
+        pending = select(Conversation).where(Conversation.platform_account_id == ap.account_id,
+                                             Conversation.state == "Pending Approval")
+        if ap.test_message_id is not None:
+            pending = pending.join(Message).where(Message.id == ap.test_message_id, Conversation.delivery_test.is_(True))
+        else:
+            pending = pending.where(Conversation.delivery_test.is_(False))
+        pend = (await s.execute(pending)).scalars().all()
         ids = []
         for c in pend:
             c.case_id, c.approval_id = ap.case_id, ap.id

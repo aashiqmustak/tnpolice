@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, fmtTime, getUser, useData } from '../api.js'
+import { BASE, api, fmtTime, getUser, useData } from '../api.js'
 import { Badge, Button, Card, ErrorNote, Field, PageHeader, Spinner, StatusBadge, Tabs, inputCls, platformName, Empty } from '../components/ui.jsx'
 import { ConversationList } from './Conversations.jsx'
 import { LeadsPanel } from './Leads.jsx'
@@ -104,7 +104,7 @@ function WebEngage({ caseId, onDone }) {
         <div className="self-end"><Button kind="primary" onClick={go} disabled={busy}>{busy ? 'Working…' : 'Start'}</Button></div>
       </div>
       {res && <div className={'mt-3 rounded border px-3 py-2 text-[13px] ' + (res.stopped ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-emerald-300 bg-emerald-50 text-emerald-900')}>{res.stopped ? `Stopped and reported: ${res.reason}` : res.delivered ? 'Message sent and confirmed on the page.' : `Sent but not confirmed: ${res.error}`}</div>}
-      <p className="mt-2 text-[11px] text-slate-500">Needs an approved scope on the “E-commerce engagement” account. The agent reads page roles/labels (no fixed CSS selectors), stops on CAPTCHA or login walls, never bypasses. Play the seller at <a className="underline" target="_blank" href="/api/shops/a/seller">/shops/a/seller</a> or <a className="underline" target="_blank" href="/api/shops/b/seller">/shops/b/seller</a>.</p>
+      <p className="mt-2 text-[11px] text-slate-500">Needs an approved scope on the “E-commerce engagement” account. The agent reads page roles/labels (no fixed CSS selectors), stops on CAPTCHA or login walls, never bypasses. Play the seller at <a className="underline" target="_blank" href={BASE + "/shops/a/seller"}>/shops/a/seller</a> or <a className="underline" target="_blank" href={BASE + "/shops/b/seller"}>/shops/b/seller</a>.</p>
     </Card>
   )
 }

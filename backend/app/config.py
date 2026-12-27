@@ -38,6 +38,7 @@ class Settings:
     telegram_mode = os.getenv("TELEGRAM_MODE", "polling").lower()
 
     meta_app_secret = os.getenv("META_APP_SECRET", "")
+    instagram_account_id = os.getenv("INSTAGRAM_ACCOUNT_ID", "").strip()
     meta_page_token = os.getenv("META_PAGE_TOKEN", "")
     meta_verify_token = os.getenv("META_VERIFY_TOKEN", "")
     reply_delay_max = float(os.getenv("REPLY_DELAY_SECONDS", "0"))  # human-like typing pause cap; 0 = off

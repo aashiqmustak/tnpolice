@@ -19,7 +19,7 @@ ACCOUNTS = [
     ("messenger", "Facebook Messenger (test Page)", "Pending", "Live integration 2. Needs Meta test app credentials."),
     ("webchat", "Web Chat Simulator", "Simulator", "Built-in test channel; not a live platform."),
     ("web", "E-commerce engagement (Playwright)", "Pending", "Works on our own test shops only."),
-    ("instagram", "Instagram Direct", "Design only", "Connector designed; access pending. Not claimed as live."),
+    ("instagram", "Instagram Direct", "Pending", "Requires a linked professional account and Meta messaging permissions."),
     ("whatsapp", "WhatsApp Business (Cloud API test number)", "Pending", "Live integration 3. Needs Meta WhatsApp test credentials."),
     ("x", "X (Twitter) Direct Messages", "Design only", "Connector designed; access pending. Not claimed as live."),
 ]

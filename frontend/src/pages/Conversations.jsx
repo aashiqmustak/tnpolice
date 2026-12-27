@@ -47,6 +47,44 @@ function highlight(text, inds, onPick) {
   out.push(text.slice(pos)); return out
 }
 
+function DeliveryTest({ conversation, message }) {
+  const aiTest = message.text.startsWith('SIDAZ AI test ')
+  const { data: cases } = useData('/cases')
+  const [caseId, setCaseId] = useState('')
+  const [requestId, setRequestId] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const request = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const approval = await api(`/cases/${caseId}/approvals`, {
+        method: 'POST',
+        body: { account_id: conversation.platform_account_id, test_message_id: message.id },
+      })
+      setRequestId(approval.id)
+    } catch (e) { setError(e.message) }
+    finally { setBusy(false) }
+  }
+  return (
+    <div className="mb-3 rounded border border-sky-200 bg-sky-50 p-4 text-sm">
+      <b>{aiTest ? 'Instagram AI conversation test' : 'Instagram delivery test'}</b>
+      <p className="my-2">A supervisor can authorize {aiTest ? 'two live AI replies to tagged workshop messages in this thread' : 'one automated acknowledgement'} for message #{message.id}. The request expires in 15 minutes.</p>
+      {requestId ? <Link className="underline" to="/approvals">View approval #{requestId}</Link> : (
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Test case" className="rounded border bg-white p-2" value={caseId} onChange={e => setCaseId(e.target.value)}>
+            <option value="">Select a test case</option>
+            {cases?.map(item => <option key={item.id} value={item.id}>{item.reference} {item.complaint_ref}</option>)}
+          </select>
+          <Button disabled={!caseId || busy} onClick={request}>{aiTest ? 'Request two AI replies' : 'Request test reply'}</Button>
+          <Link className="underline" to="/cases">Manage cases</Link>
+        </div>
+      )}
+      <ErrorNote error={error} />
+    </div>
+  )
+}
+
 export function ConversationView() {
   const { id } = useParams()
   const { data, reload } = useData(`/conversations/${id}`, [id])
@@ -65,7 +103,7 @@ export function ConversationView() {
     <>
       <PageHeader title={`${platformName(c.platform)} · ${c.display_name || c.external_id}`} subtitle={c.case_id ? <><Link className="underline" to={`/cases/${c.case_id}`}>Open case workspace →</Link> · <Link className="underline" to={`/profiles/${c.id}`}>View suspect account profile →</Link></> : 'Not yet attached to a case (waiting for an approved scope)'}>
         <StatusBadge status={c.state} />{c.taken_over && <Badge tone="violet">Officer control</Badge>}
-        {can && (
+        {can && !c.delivery_test && (
           <>
             {c.state === 'Active' && <Button small kind="warn" onClick={() => act('pause')}>Pause</Button>}
             {c.state === 'Paused' && !c.taken_over && <Button small kind="ok" onClick={() => act('resume')}>Resume</Button>}
@@ -75,6 +113,8 @@ export function ConversationView() {
           </>)}
       </PageHeader>
       <ErrorNote error={err} />
+      {can && c.delivery_test && c.state === 'Pending Approval' && messages[0] &&
+        <DeliveryTest key={c.id} conversation={c} message={messages[0]} />}
       {c.state_reason && ['Paused', 'Completed', 'Failed'].includes(c.state) && <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[13px] text-amber-900"><b>{c.state}:</b> {c.state_reason}</div>}
       <div className="grid gap-4 xl:grid-cols-3">
         <Card title="Conversation (original messages are never edited)" className="xl:col-span-2" pad={false}>
@@ -87,7 +127,7 @@ export function ConversationView() {
                 <div key={m.id} className={cx('flex', mine ? 'justify-end' : 'justify-start')}>
                   <div className={cx('max-w-[78%] rounded-lg border px-3 py-2 text-[13.5px]', mine ? 'border-navy-800 bg-navy-900 text-white' : 'border-slate-200 bg-white')}>
                     <div className={cx('mb-0.5 flex items-center gap-2 text-[10px] font-semibold tracking-wide uppercase', mine ? 'text-white/60' : 'text-slate-500')}>
-                      {mine ? (m.sender_type === 'investigator' ? 'Investigator' : 'AI agent') : 'Other party'} · #{m.id} · {fmtTime(m.sent_at)}
+                      {mine ? (m.sender_type === 'investigator' ? 'Investigator' : c.delivery_test && n?.llm_mode !== 'live' ? 'Automated test' : 'AI agent') : 'Other party'} · #{m.id} · {fmtTime(m.sent_at)}
                       {m.delivery_status === 'failed' && <Badge tone="red">delivery failed</Badge>}
                     </div>
                     <div className="whitespace-pre-wrap">{mine ? m.text : highlight(m.text, inds, setPick)}</div>
@@ -98,7 +138,7 @@ export function ConversationView() {
             })}
             <div ref={end} />
           </div>
-          {can && (
+          {can && !c.delivery_test && (
             <form onSubmit={send} className="flex gap-2 border-t border-slate-200 p-3">
               <input className={inputCls} value={text} onChange={e => setText(e.target.value)} placeholder={c.taken_over ? 'Type as investigator (Policy Guard checks this too)…' : 'Take over to type a message yourself'} disabled={!c.taken_over} />
               <Button kind="primary" disabled={!c.taken_over}>Send</Button>
