@@ -1,4 +1,5 @@
 import AgentTrace from '../components/AgentTrace.jsx'
+import GoalTracker from '../components/GoalTracker.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, fmtTime, getUser, useData } from '../api.js'
@@ -124,6 +125,7 @@ export function ConversationView() {
           </Card>
         </div>
       </div>
+      <div className="mt-4"><GoalTracker convId={id} version={messages.length + findings.length} /></div>
       <div className="mt-4"><AgentTrace convId={id} version={messages.length + findings.length} /></div>
       <SourceDrawer indicator={pick} onClose={() => setPick(null)} />
       {why && (

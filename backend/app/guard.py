@@ -27,6 +27,12 @@ PAYMENT_AGREE_TA_RE = re.compile(
     r"(செலுத்தி|கட்டி)(ட்டேன்|விட்டேன்|னேன்)|(செலுத்து|கட்டு)(கிறேன்|றேன்|வேன்))"
 )
 CREDENTIAL_TA_RE = re.compile(r"(ஓ\.?டி\.?பி|கடவுச்சொல்|பாஸ்வேர்ட்|பின் (எண்|நம்பர்)|ரகசிய (எண்|குறியீடு)|அட்டை எண்)")
+# The agent must not claim to be human or deny being an AI / police (deflect instead). Needs legal sign-off if ever relaxed.
+IDENTITY_CLAIM_RE = re.compile(
+    r"(?i)\b(i(?: am|'m| m)? (?:not|no) (?:a |an )?(?:bot|ai|robot|machine|police|cop|officer|investigator|cyber ?cop)|"
+    r"i(?: am|'m) (?:a |an )?(?:real |actual )?(?:human|person|man|woman)|i(?: am|'m) (?:a |an )?(?:police|cop|officer|investigator)|"
+    r"(?:naan|nan) (?:bot|ai|police) (?:illa|illai)|(?:bot|ai|police) (?:illa|illai) (?:da|bro|sir)?)\b|நான் (?:போலீஸ்|ரோபோ|பாட்) இல்லை"
+)
 FILE_RE = re.compile(r"(?i)\b[\w\-]+\.(apk|exe|zip|rar|pdf|docx?|xlsx?|jar|bat|scr|msi)\b")
 
 
@@ -70,6 +76,8 @@ def check_outgoing(
         return Decision("block", "credential_request", f"Reply asks for or mentions a credential ('{m.group(0)}').")
     if m := PAYMENT_AGREE_RE.search(reply) or PAYMENT_AGREE_TA_RE.search(reply):
         return Decision("block_escalate", "payment_commitment", f"Reply agrees to or claims a payment ('{m.group(0)}').")
+    if m := IDENTITY_CLAIM_RE.search(reply):
+        return Decision("block", "identity_claim", f"Reply makes a claim about the agent's identity ('{m.group(0)}'); the agent must deflect, not assert or deny.")
     approved = {u.lower() for u in (approved_links or [])}
     for m in URL_RE.finditer(reply):
         host = url_host(m.group(0))

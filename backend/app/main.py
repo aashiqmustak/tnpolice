@@ -14,7 +14,7 @@ from litestar.exceptions import ClientException, NotFoundException, PermissionDe
 from litestar.status_codes import HTTP_200_OK, HTTP_201_CREATED
 from sqlalchemy import func, select
 
-from . import audit, extract, guard, observe, orchestration, profile, reports, security, service, shops
+from . import audit, extract, goals, guard, observe, orchestration, profile, reports, security, service, shops
 from .ratelimit import limit_public, login_blocked, login_failed, login_ok
 from .config import settings
 from .connectors.messenger import verify_signature
@@ -325,6 +325,15 @@ async def list_profiles(case_id: int | None = None) -> list[dict]:
             out.append({k: p[k] for k in ("conversation_id", "case_id", "case_reference", "platform", "account_identifier", "display_name", "state", "fraud_type",
                                           "verification", "indicator_count", "message_count")} | {"matches": len(p["associated_accounts"]), "contradictions": len(p["contradictions"])})
         return out
+
+
+@get("/conversations/{conv_id:int}/goals", guards=[authenticated])
+async def conv_goals(conv_id: int) -> dict:
+    async with Session() as s:
+        if not await s.get(Conversation, conv_id):
+            raise NotFoundException("Conversation not found")
+        inds = (await s.execute(select(Indicator).where(Indicator.conversation_id == conv_id))).scalars().all()
+        return goals.compute(inds)
 
 
 @get("/conversations/{conv_id:int}/trace", guards=[authenticated])
@@ -902,7 +911,7 @@ async def lifespan(app: Litestar):
 
 app = Litestar(
     route_handlers=[login, me, health, overview, list_cases, create_case, get_case, request_approval, list_approvals, decide_approval, list_accounts, connect_account,
-                    list_conversations, get_conversation, conv_profile, list_profiles, conv_trace, conv_pause, conv_resume, conv_stop, conv_takeover, conv_release, conv_send, list_indicators, indicator_source,
+                    list_conversations, get_conversation, conv_profile, list_profiles, conv_goals, conv_trace, conv_pause, conv_resume, conv_stop, conv_takeover, conv_release, conv_send, list_indicators, indicator_source,
                     patch_indicator, list_links, link_decision, case_graph, list_findings, ack_finding, list_audit, verify_audit, demo_tamper, demo_repair, export_case,
                     list_exports, download_export, verify_export, action_pack, report_preview, safety_scenarios, safety_run, tg_webhook, meta_verify, meta_webhook, meta_verify_legacy, meta_webhook_legacy,
                     sim_message, sim_poll, web_engagement, live, *shops.HANDLERS],

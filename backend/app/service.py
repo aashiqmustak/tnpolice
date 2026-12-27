@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import audit, extract, guard, llm, observe, orchestration
+from . import audit, engage, extract, goals, guard, llm, observe, orchestration
 from .config import settings
 from .connectors.base import Connector, InMsg
 from .connectors.messenger import MessengerConnector
@@ -292,7 +292,15 @@ async def reply_to(s: AsyncSession, conv: Conversation, last: Message) -> None:
     inds = (await s.execute(select(Indicator).where(Indicator.conversation_id == conv.id, Indicator.label == "observed"))).scalars().all()
     known = sorted({f"{i.type} already collected" for i in inds})
     started = datetime.now(timezone.utc)
-    out, mode = await llm.converse(history, known, approval.objective, approval.persona, last_shielded)
+    tracker = goals.compute((await s.execute(select(Indicator).where(Indicator.conversation_id == conv.id))).scalars().all())
+    out, mode = await llm.converse(history, known, approval.objective, approval.persona, last_shielded, tracker["next_targets"][:2])
+    kind = engage.detect_suspicion(last.text)
+    if kind:  # the other party suspects a bot or an investigator: deflect, never deny, and tell the investigator
+        out = {"reply": engage.deflection(kind, last.text), "intent": "scammer_suspicion", "next_goal": "stay in character without confirming or denying",
+               "reason": f"The other party appears to suspect the agent ({kind.replace('_', ' ')}); a safe deflection was used instead of a model reply.",
+               "confidence": 0.8, "escalate": False, "claims": out.get("claims") or []}
+        await add_finding(s, conv.id, "scammer_suspicion", f"Other party may suspect an automated or police contact ({kind.replace('_', ' ')}). Agent deflected.", "warn", [last.id])
+        await event(s, conv.id, "Conversation Agent", f"Detected suspicion: {kind}", {"kind": kind}, last.id, "Policy Guard")
     ended = datetime.now(timezone.utc)
 
     reply = extract.unshield(str(out.get("reply", "")), mapping)
@@ -345,6 +353,9 @@ async def reply_to(s: AsyncSession, conv: Conversation, last: Message) -> None:
         await add_finding(s, conv.id, "alert", "Agent asked for investigator attention: " + str(out.get("reason", "")), "warn", [last.id])
         await set_state(s, conv, "Paused", "Agent escalation")
         return
+    pause = engage.typing_delay(reply, settings.reply_delay_max)
+    if pause:
+        await asyncio.sleep(pause)  # human-like typing pause (REPLY_DELAY_SECONDS); off by default
     await send_out(s, conv, reply, "agent", note)
 
 

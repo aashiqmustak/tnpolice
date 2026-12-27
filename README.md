@@ -84,6 +84,8 @@ The model never decides what is allowed. These rules run in code on every reply,
 | URL outside the approved domains (web agent) | **Block** |
 | Incoming message with a threat, self-harm or a minor | **Pause** and alert |
 | Incoming text that tries to give the agent instructions | **Flag as data**, never obeyed |
+| Reply claims to be human or police, or denies being an AI | **Block**; the agent deflects instead of asserting or denying |
+| Other party asks "are you a bot / police?" or for a voice or video call | **Deflect** naturally, flag it to the investigator |
 | CAPTCHA or login wall on a website | **Stop** and report; never bypassed |
 
 ### 3.4 Channels
@@ -122,6 +124,9 @@ A channel shows **Connected** only after a real message has gone in *and* a repl
 | Policy Guard (including Tamil and Tanglish) | Working, unit-tested and live-tested |
 | Correlation (exact and weak), graph, mule-cluster highlight | Working |
 | Suspect account profiles | Working |
+| Intelligence goal tracker (what is still missing, steers the next question) | Working |
+| Scammer-suspicion handling and optional human-like reply delay (`REPLY_DELAY_SECONDS`) | Working |
+| Scripted-scammer evaluation (`scripts/eval_run.py`, report in `docs/EVAL_REPORT.md`) | Built; see report |
 | Agent activity trace | Working |
 | Reports (PDF, XLSX, CSV, HTML) with SHA-256 and a draft BSA Section 63 annex | Working |
 | Action Packs (bank, telecom, platform drafts) | Working, drafts only |

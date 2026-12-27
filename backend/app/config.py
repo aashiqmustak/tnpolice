@@ -40,6 +40,7 @@ class Settings:
     meta_app_secret = os.getenv("META_APP_SECRET", "")
     meta_page_token = os.getenv("META_PAGE_TOKEN", "")
     meta_verify_token = os.getenv("META_VERIFY_TOKEN", "")
+    reply_delay_max = float(os.getenv("REPLY_DELAY_SECONDS", "0"))  # human-like typing pause cap; 0 = off
     whatsapp_token = os.getenv("WHATSAPP_TOKEN", "")
     whatsapp_phone_number_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
     meta_graph_version = os.getenv("META_GRAPH_VERSION", "v21.0")
